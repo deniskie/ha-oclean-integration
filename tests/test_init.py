@@ -25,7 +25,9 @@ from custom_components.oclean_ble.const import (
     DOMAIN,
     SERVICE_DELETE_CUSTOM_PROGRAM,
     SERVICE_POLL,
+    SERVICE_PROBE_COMMANDS,
     SERVICE_SAVE_CUSTOM_PROGRAM,
+    SERVICE_SEND_COMMAND,
     SERVICE_SET_CUSTOM_SCHEME,
 )
 
@@ -280,6 +282,7 @@ class TestAsyncSetupEntry:
         entry = _make_entry()
         mock_coord = MagicMock()
         mock_coord.async_refresh = AsyncMock()
+        mock_coord.async_load_store = AsyncMock()
         mock_coord_cls.return_value = mock_coord
 
         result = _run_setup(hass, entry)
@@ -292,7 +295,7 @@ class TestAsyncSetupEntry:
     def test_forwards_platforms(self, mock_coord_cls, mock_attach):
         hass = _make_hass()
         entry = _make_entry()
-        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock())
+        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock(), async_load_store=AsyncMock())
 
         _run_setup(hass, entry)
 
@@ -305,6 +308,7 @@ class TestAsyncSetupEntry:
         entry = _make_entry()
         mock_coord = MagicMock()
         mock_coord.async_refresh = AsyncMock()
+        mock_coord.async_load_store = AsyncMock()
         mock_coord_cls.return_value = mock_coord
 
         _run_setup(hass, entry)
@@ -328,6 +332,7 @@ class TestAsyncSetupEntry:
 
         mock_coord = MagicMock()
         mock_coord.async_refresh = AsyncMock(side_effect=_slow_refresh)
+        mock_coord.async_load_store = AsyncMock()
         mock_coord_cls.return_value = mock_coord
 
         async def _inner():
@@ -349,7 +354,7 @@ class TestAsyncSetupEntry:
         # asyncio.create_task) so HA cancels it automatically on unload.
         hass = _make_hass()
         entry = _make_entry()
-        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock())
+        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock(), async_load_store=AsyncMock())
 
         _run_setup(hass, entry)
 
@@ -360,7 +365,7 @@ class TestAsyncSetupEntry:
     def test_registers_poll_service(self, mock_coord_cls, mock_attach):
         hass = _make_hass()
         entry = _make_entry()
-        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock())
+        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock(), async_load_store=AsyncMock())
 
         _run_setup(hass, entry)
 
@@ -370,6 +375,8 @@ class TestAsyncSetupEntry:
             (DOMAIN, SERVICE_SET_CUSTOM_SCHEME),
             (DOMAIN, SERVICE_SAVE_CUSTOM_PROGRAM),
             (DOMAIN, SERVICE_DELETE_CUSTOM_PROGRAM),
+            (DOMAIN, SERVICE_PROBE_COMMANDS),
+            (DOMAIN, SERVICE_SEND_COMMAND),
         ]
 
     @patch("custom_components.oclean_ble._attach_file_handler", new_callable=AsyncMock)
@@ -378,7 +385,7 @@ class TestAsyncSetupEntry:
         hass = _make_hass()
         hass.services.has_service = MagicMock(return_value=True)
         entry = _make_entry()
-        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock())
+        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock(), async_load_store=AsyncMock())
 
         _run_setup(hass, entry)
 
@@ -389,7 +396,7 @@ class TestAsyncSetupEntry:
     def test_coordinator_receives_correct_args(self, mock_coord_cls, mock_attach):
         hass = _make_hass()
         entry = _make_entry()
-        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock())
+        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock(), async_load_store=AsyncMock())
 
         _run_setup(hass, entry)
 
@@ -413,7 +420,7 @@ class TestAsyncUnloadEntry:
     def test_removes_coordinator_from_hass_data(self, mock_coord_cls, mock_attach, mock_detach):
         hass = _make_hass()
         entry = _make_entry()
-        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock())
+        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock(), async_load_store=AsyncMock())
 
         _run_setup(hass, entry)
         assert entry.entry_id in hass.data[DOMAIN]
@@ -429,7 +436,7 @@ class TestAsyncUnloadEntry:
     def test_calls_detach_on_last_entry(self, mock_coord_cls, mock_attach, mock_detach):
         hass = _make_hass()
         entry = _make_entry()
-        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock())
+        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock(), async_load_store=AsyncMock())
 
         _run_setup(hass, entry)
         asyncio.run(async_unload_entry(hass, entry))
@@ -442,18 +449,20 @@ class TestAsyncUnloadEntry:
     def test_removes_poll_service_on_last_entry(self, mock_coord_cls, mock_attach, mock_detach):
         hass = _make_hass()
         entry = _make_entry()
-        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock())
+        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock(), async_load_store=AsyncMock())
 
         _run_setup(hass, entry)
         asyncio.run(async_unload_entry(hass, entry))
 
-        removed = [c.args for c in hass.services.async_remove.call_args_list]
-        assert removed == [
-            (DOMAIN, SERVICE_POLL),
-            (DOMAIN, SERVICE_SET_CUSTOM_SCHEME),
-            (DOMAIN, SERVICE_SAVE_CUSTOM_PROGRAM),
-            (DOMAIN, SERVICE_DELETE_CUSTOM_PROGRAM),
-        ]
+        removed = {c.args[1] for c in hass.services.async_remove.call_args_list}
+        assert removed == {
+            SERVICE_POLL,
+            SERVICE_SET_CUSTOM_SCHEME,
+            SERVICE_SAVE_CUSTOM_PROGRAM,
+            SERVICE_DELETE_CUSTOM_PROGRAM,
+            SERVICE_PROBE_COMMANDS,
+            SERVICE_SEND_COMMAND,
+        }
 
     @patch("custom_components.oclean_ble._detach_file_handler", new_callable=AsyncMock)
     @patch("custom_components.oclean_ble._attach_file_handler", new_callable=AsyncMock)
@@ -462,7 +471,7 @@ class TestAsyncUnloadEntry:
         hass = _make_hass()
         entry1 = _make_entry("entry1")
         entry2 = _make_entry("entry2")
-        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock())
+        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock(), async_load_store=AsyncMock())
 
         _run_setup(hass, entry1)
         hass.services.has_service = MagicMock(return_value=True)
@@ -481,7 +490,7 @@ class TestAsyncUnloadEntry:
         hass = _make_hass()
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=False)
         entry = _make_entry()
-        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock())
+        mock_coord_cls.return_value = MagicMock(async_refresh=AsyncMock(), async_load_store=AsyncMock())
 
         _run_setup(hass, entry)
         result = asyncio.run(async_unload_entry(hass, entry))
