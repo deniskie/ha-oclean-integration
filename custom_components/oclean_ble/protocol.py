@@ -76,16 +76,19 @@ TYPE0 = DeviceProtocol(
 TYPE1 = DeviceProtocol(
     name="Type-1",
     notify_chars=(READ_NOTIFY_CHAR_UUID, RECEIVE_BRUSH_UUID),  # fbb89 write-only, subscribe always fails
+    # APK 4.0.4 (C3385w0 mode 1, C3352g mode 0) and 4.0.8 (g/i, g/e): 0303, 0202
+    # and 030201 are written to fbb85; only 0307 goes to fbb89.  Logs confirm it:
+    # 0303 via fbb89 (bef5be21, Mar 2026) never produced a STATE response, while
+    # 0303 via fbb85 always did.
     query_commands=(
-        (SEND_BRUSH_CMD_UUID, CMD_QUERY_STATUS),
-        (SEND_BRUSH_CMD_UUID, CMD_DEVICE_INFO),
-        (SEND_BRUSH_CMD_UUID, CMD_QUERY_DEVICE_SETTINGS),
+        (WRITE_CHAR_UUID, CMD_QUERY_STATUS),
+        (WRITE_CHAR_UUID, CMD_DEVICE_INFO),
+        (WRITE_CHAR_UUID, CMD_QUERY_DEVICE_SETTINGS),
         (SEND_BRUSH_CMD_UUID, CMD_QUERY_RUNNING_DATA_T1),
     ),
     supports_pagination=False,
-    # APK C3376s.java: all standalone writes (0201 calibration, 0206 brush scheme,
-    # 0209 area-remind, 0217 brush-head-max-days, …) use f12501k = fbb85.
-    # Only the 0307 query command uses f12582C = fbb89.
+    # All standalone writes (0201 calibration, 0206 brush scheme, 0209 area-remind,
+    # 0217 brush-head-max-days, …) also use fbb85.
     write_char=WRITE_CHAR_UUID,
     uses_t1_calibration=True,
 )

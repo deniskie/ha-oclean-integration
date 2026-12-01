@@ -682,7 +682,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self.async_set_updated_data(dataclasses.replace(self.data, brush_head_usage=0))
 
     async def async_sync_time(self) -> None:
-        """Connect to the device and sync the current time (020E + BE timestamp).
+        """Connect to the device and sync the current time (see _calibrate_time).
 
         Called by the "Sync Time" button entity.
         Raises BleakError if the device cannot be reached.
@@ -1313,7 +1313,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         """Execute the full GATT operation sequence for one poll.
 
         Mirrors the Java SDK order (C3335a / C3340b1):
-          1. Time calibration  (020E + BE timestamp)   – mo5289B
+          1. Time calibration  (0201 datetime / 020E timestamp, see _calibrate_time)
           2. DIS read / cache
           3. Subscribe to notification characteristics
           3b. Subscribe to 0x2A19 battery notifications (captures push before step 8)
@@ -1331,7 +1331,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # Determine if notification subscriptions for data characteristics failed.
         # When none of the protocol's notify chars could be subscribed (persistent
         # "Notify acquired" on BlueZ), shorten the notification wait and use a
-        # polling loop instead — the device still processes commands sent via fbb89
+        # polling loop instead — the device still processes commands sent via fbb85/fbb89
         # and updates the characteristic values even without active subscriptions.
         notify_chars_ok = any(c in subscribed for c in self._protocol.notify_chars)
         self._last_subscribe_ok = notify_chars_ok

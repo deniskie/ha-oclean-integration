@@ -43,11 +43,11 @@ This is a **Home Assistant custom integration** (`domain: oclean_ble`) for Oclea
 BLE Device
   └─ establish_connection (bleak_retry_connector)
        └─ OcleanCoordinator._poll_device()
-            ├─ _calibrate_time()           → write CMD 020E + timestamp via DeviceProtocol.write_char
+            ├─ _calibrate_time()           → TYPE1/Z1: CMD 0201 + 8-byte datetime; TYPE0: 020E + BE timestamp (via DeviceProtocol.write_char = fbb85)
             ├─ _read_device_info_service() → BLE DIS (model/fw/hw, cached 24 h)
             ├─ _subscribe_notifications()  → up to 4 GATT notify characteristics (per DeviceProtocol.notify_chars)
             ├─ _send_query_commands()      → CMD sequence from DeviceProtocol.query_commands
-            │                                TYPE1: 0303/0202/0302/0307 all via fbb89 (SEND_BRUSH_CMD_UUID)
+            │                                TYPE1: 0303/0202/0302 via fbb85, only 0307 via fbb89
             │                                TYPE0: 0303/0202/0302/0308 all via fbb85 (WRITE_CHAR_UUID)
             ├─ _paginate_sessions()        → CMD 0309 via fbb85 until no new sessions (TYPE0 only)
             └─ _read_battery_and_unsubscribe()
@@ -139,16 +139,16 @@ grep -c "DIS read" oclean_ble.log
 
 ### Device protocol mapping (confirmed via APK + empirical logs)
 
-| Device | Model-ID | Protocol | All commands via | Session response | Extended fields |
+| Device | Model-ID | Protocol | Commands via | Session response | Extended fields |
 |--------|----------|----------|-----------------|-----------------|-----------------|
-| Oclean X | OCLEANY3M | TYPE1 | fbb89 (SEND_BRUSH_CMD_UUID) | fbb90 (RECEIVE_BRUSH_UUID) | Score + areas **inline** in the 42-byte `*B#` record (areas = gestureArray bytes 23-30). `0000`/`2604` enrichment pushes may additionally arrive. |
-| Oclean X Pro | OCLEANY3 | TYPE1 | fbb89 | fbb90 | Score + areas **inline** in the 42-byte `*B#` record (areas = gestureArray bytes 23-30). Same `parse_t1_c3385w0_record` path as OCLEANY3M. |
-| Oclean X Pro Elite | OCLEANY3P | TYPE1 | fbb89 | fbb90 | Score + areas **inline** in the 42-byte `*B#` record (areas = gestureArray bytes 23-30). NOT via `021f`/`5100`/`2604` pushes. |
+| Oclean X | OCLEANY3M | TYPE1 | fbb85; 0307 → fbb89 (SEND_BRUSH_CMD_UUID) | fbb90 (RECEIVE_BRUSH_UUID) | Score + areas **inline** in the 42-byte `*B#` record (areas = gestureArray bytes 23-30). `0000`/`2604` enrichment pushes may additionally arrive. |
+| Oclean X Pro | OCLEANY3 | TYPE1 | fbb85; 0307 → fbb89 | fbb90 | Score + areas **inline** in the 42-byte `*B#` record (areas = gestureArray bytes 23-30). Same `parse_t1_c3385w0_record` path as OCLEANY3M. |
+| Oclean X Pro Elite | OCLEANY3P | TYPE1 | fbb85; 0307 → fbb89 | fbb90 | Score + areas **inline** in the 42-byte `*B#` record (areas = gestureArray bytes 23-30). NOT via `021f`/`5100`/`2604` pushes. |
 | Oclean Air 1 | OCLEANA1 | LEGACY | fbb85 (WRITE_CHAR_UUID) | fbb86 READ (no CCCD) | None |
 
 **Unknown-model fallback (`protocol_for_model`).** An absent model ID (None/empty, pre-DIS) → `UNKNOWN` (discovery profile; DIS is re-read each poll). A *present but unmapped* model ID → `TYPE1` (every modern Oclean brush uses the TYPE1 stack), so new devices poll out of the box. A WARNING still logs the unrecognised ID asking the user to report it (that is how OCLEANX20/V1a/Y3PB were discovered). `is_known_model()` gates *write* features that need per-model data: the brush-scheme select is offered only for explicitly mapped models, never for the TYPE1 fallback (we won't guess a device's scheme list).
 
-**All TYPE1 devices** send query commands (0303/0202/0302/0307) via `fbb89` (`SEND_BRUSH_CMD_UUID`) during polls. Responses arrive as notifications on `fbb90` (`RECEIVE_BRUSH_UUID`) or `fbb86` (`READ_NOTIFY_CHAR_UUID`). The `write_char` field on `DeviceProtocol` controls which characteristic is used for one-off standalone writes (area_remind, brush_head_max_days, reset_brush_head, time calibration, brush scheme). For TYPE1, standalone writes use `fbb85` (`WRITE_CHAR_UUID`) — confirmed via APK `C3385w0_fallback.java` (the TYPE1 handler); only `0307` poll queries use `fbb89`. Note: `C3376s.java` in the APK sources is the handler for **WiFi-only devices** (model IDs 0005/0006/000D) and must not be used as a reference for TYPE1 BLE behavior.
+**All TYPE1 devices** send `0303`/`0202`/`030201` via `fbb85` (`WRITE_CHAR_UUID`) and only `0307` via `fbb89` (`SEND_BRUSH_CMD_UUID`) — confirmed in APK 4.0.4 and 4.0.8. Between bef5be21 (2026-03) and the fix (2026-12) all four went to fbb89; in every log from that period 0303/0302 never got a response (STATE/battery came only via 0x2A19). Time calibration for TYPE1 is `0201` + 8-byte datetime, not `020E`. Responses arrive as notifications on `fbb90` (`RECEIVE_BRUSH_UUID`) or `fbb86` (`READ_NOTIFY_CHAR_UUID`). The `write_char` field on `DeviceProtocol` controls which characteristic is used for one-off standalone writes (area_remind, brush_head_max_days, reset_brush_head, time calibration, brush scheme). For TYPE1, standalone writes use `fbb85` (`WRITE_CHAR_UUID`) — confirmed via APK `C3385w0_fallback.java` (the TYPE1 handler); only `0307` poll queries use `fbb89`. Note: `C3376s.java` in the APK sources is the handler for **WiFi-only devices** (model IDs 0005/0006/000D) and must not be used as a reference for TYPE1 BLE behavior.
 
 **OCLEANY3M / OCLEANY3**: Both use `parse_t1_c3385w0_record` for the reassembled `*B#` record. **Score and per-zone tooth areas are inline in that record** (score = byte 33, areas = gestureArray bytes 23-30, time-per-zone). The `0000`/`2604` enrichment pushes on fbb90 are additional/optional — they were never the only source of areas. In inline mode (no new sessions) the 13-byte truncated record omits score and gestureArray; enrichment pushes may or may not follow depending on firmware.
 
@@ -201,7 +201,7 @@ Score and per-zone areas are **inline in the reassembled 42-byte `*B#` record** 
 2. If the full `*B#` record was reassembled, check the parsed areas/coverage: `grep "C3385w0 record: areas\|C3385w0 record parsed" oclean_ble.log`
 3. If only a 13-byte truncated record arrived (inline mode, no new sessions), score/gestureArray are absent — optional enrichment may follow: `grep "0000 score\|2604 areas" oclean_ble.log`
 4. Areas look unbalanced despite a high score? Confirm areas come from bytes 23-30, not the pressureRatio bytes 11-15 (the issue #109 bug).
-5. Check 0302 device-settings response: `grep "0302 brush-head counters" oclean_ble.log` – confirms all TYPE1 commands reach the device via fbb89
+5. Check 0303/0302 responses: `grep "STATE parsed\|0302 brush-head counters" oclean_ble.log` – both must appear; they are sent via fbb85 (fbb89 gets no answer)
 
 ### `b2` byte in 0303 STATE response
 
