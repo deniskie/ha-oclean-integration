@@ -3487,3 +3487,40 @@ class TestStatisticsUnitClass:
         mod = types.ModuleType("homeassistant.components.recorder.statistics")
         with patch.dict(sys.modules, {"homeassistant.components.recorder.statistics": mod}):
             assert _unit_class("s") is None
+
+
+# *B# reassembly with short records (issue #154)
+# ---------------------------------------------------------------------------
+
+
+class TestT1ShortRecordReassembly:
+    _FULL_A = bytes.fromhex("1a0a130f2f150000b4007303035c0000001b00211a1019110f130509070a0e00006300ffffffffffffff")
+    _SHORT = bytes.fromhex("1a0a050d242f0000b400b401035f000000ffffffffffffff")
+    _FULL_B = bytes.fromhex("1a0a0704160d0000b400b401065b0000001b00250f230d0e170f0010120c0000005200ffffffffffffff")
+
+    def _run(self, records, count):
+        coord = _make_coordinator()
+        collected: dict = {}
+        sessions: list = []
+        event = asyncio.Event()
+        handler, flush_pending = coord._make_notification_handler(collected, sessions, set(), event)
+        stream = bytes([0x03, 0x07, 0x2A, 0x42, 0x23, 0x00, count]) + b"".join(records)
+        for i in range(0, len(stream), 20):
+            handler(None, bytearray(stream[i : i + 20]))
+        return sessions, flush_pending
+
+    def test_stream_with_short_record_completes_without_timeout(self):
+        sessions, _ = self._run([self._FULL_A, self._SHORT, self._FULL_B], 3)
+        # Flushed by the handler itself (stream is 18 bytes shorter than 3 x 42).
+        assert len(sessions) == 3
+        scores = sorted(s.get(DATA_LAST_BRUSH_SCORE, 0) for s in sessions)
+        assert scores == [0, 82, 99]
+        for s in sessions:
+            assert all(v != 255 for v in (s.get("last_brush_areas") or {}).values())
+
+    def test_partial_flush_keeps_records_after_short_one(self):
+        # Header announces 4 records, only 3 arrive -> recovered by flush_pending.
+        sessions, flush_pending = self._run([self._FULL_A, self._SHORT, self._FULL_B], 4)
+        assert sessions == []
+        flush_pending()
+        assert len(sessions) == 3

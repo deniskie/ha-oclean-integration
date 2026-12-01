@@ -182,16 +182,23 @@ def _apply_m18f_metrics(
         ``raw / sum * duration >= coverage_norm_threshold`` (the on-device formula;
         see const.py). Bytes 11-15 are pressure, NOT areas (issue #109).
     """
-    result[DATA_LAST_BRUSH_GESTURE_CODE] = (record[30] >> 2) & 0x3
     pressure_ratio = list(record[11:16])
     result[DATA_LAST_BRUSH_PRESSURE_RATIO] = pressure_ratio
     result[DATA_LAST_BRUSH_PRESSURE_CODE] = _pressure_code(pressure_ratio)
+
+    area_bytes = bytes(record[23:31])
+    if 0xFF in area_bytes:
+        # 0xFF is padding, not a zone time: short record (no gesture data) or a
+        # misaligned record. Reporting it would show a 255 zone (issue #154).
+        _LOGGER.debug("Oclean m18f: gesture bytes contain 0xFF padding, areas omitted: %s", area_bytes.hex())
+        return
+
+    result[DATA_LAST_BRUSH_GESTURE_CODE] = (record[30] >> 2) & 0x3
     result[DATA_LAST_BRUSH_GESTURE_ARRAY] = list(record[23:31]) + [0, 0, 0, 0]
     result[DATA_LAST_BRUSH_POWER_ARRAY] = (
         _extract_nibbles(record[30]) + _extract_nibbles(record[31]) + _extract_nibbles(record[32])
     )
 
-    area_bytes = bytes(record[23:31])
     share = coverage_norm_threshold / duration_s if duration_s > 0 else None
     area_dict, _zones_cleaned, _avg, coverage_pct = _build_area_stats(area_bytes, share_threshold=share)
     if any(v > 0 for v in area_bytes):
@@ -203,6 +210,62 @@ def _apply_m18f_metrics(
             area_dict,
             coverage_pct if share is not None else "n/a",
         )
+
+
+#: A run of at least this many 0xFF bytes terminates a *B# record (padding).
+_T1_PAD_RUN = 7
+#: Minimum data bytes before the padding in a short record:
+#: date (0-5) + pNum (6) + scheduled (7-8) + real duration (9-10).
+_T1_SHORT_RECORD_MIN_DATA = 11
+
+
+def _short_record_len(chunk: bytes) -> int | None:
+    """Return the length of a short record at the start of *chunk*, else None.
+
+    Full records are 42 bytes with the 0xFF padding at the very end (bytes
+    35-41). Some sessions are stored as a short record (issue #154): 17 data
+    bytes + 7× 0xFF = 24 bytes. A short record is recognised by a padding run
+    that ends *before* byte 42 and is followed by a plausible year byte, i.e.
+    the start of the next record.
+    """
+    pad = b"\xff" * _T1_PAD_RUN
+    start = chunk.find(pad, _T1_SHORT_RECORD_MIN_DATA)
+    if start < 0:
+        return None
+    end = start + _T1_PAD_RUN
+    while end < len(chunk) and chunk[end] == 0xFF:
+        end += 1
+    if end >= T1_C3352G_RECORD_SIZE:
+        return None  # padding reaches the end of a full record
+    if end < len(chunk) and chunk[end] + _YEAR_2000 < _MIN_YEAR:
+        return None  # next byte is no record start – keep the fixed layout
+    return end
+
+
+def split_t1_records(buf: bytes) -> list[bytes]:
+    """Split a reassembled *B# buffer into 42-byte records.
+
+    Records are normally 42 bytes, but short records (24 bytes, no gesture /
+    score data) occur in the same stream (issue #154). Fixed 42-byte slicing
+    then shifts every following record. Short records are cut at their
+    padding and right-padded with 0xFF to 42 bytes so the record parsers see
+    their usual layout (score 0xFF = absent, gesture bytes 0xFF = absent).
+    A trailing fragment that is neither a full nor a short record is dropped.
+    """
+    records: list[bytes] = []
+    pos = 0
+    while pos < len(buf):
+        chunk = buf[pos : pos + T1_C3352G_RECORD_SIZE]
+        short_len = _short_record_len(chunk)
+        if short_len is not None:
+            records.append(chunk[:short_len] + b"\xff" * (T1_C3352G_RECORD_SIZE - short_len))
+            pos += short_len
+        elif len(chunk) == T1_C3352G_RECORD_SIZE:
+            records.append(chunk)
+            pos += T1_C3352G_RECORD_SIZE
+        else:
+            break
+    return records
 
 
 def _device_datetime(

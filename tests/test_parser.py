@@ -2627,3 +2627,89 @@ class TestParseDeviceSettingsResponse:
         notification = RESP_DEVICE_SETTINGS + payload
         result = parse_notification(notification)
         assert result[DATA_BRUSH_MODE] == mode
+
+
+# ---------------------------------------------------------------------------
+# *B# record splitting with short 24-byte records (issue #154, OCLEANY3X)
+# ---------------------------------------------------------------------------
+
+# Real bytes from the issue #154 log (OCLEANY3X, FW 1.0.0.39).
+_I154_FULL_LATEST = bytes.fromhex(
+    "1a0a130f2f150000b4007303035c0000001b00211a1019110f130509070a0e00006300ffffffffffffff"
+)
+# Short record: 17 data bytes (date, pNum, durations, pressureRatio) + 7x 0xFF.
+_I154_SHORT = bytes.fromhex("1a0a050d242f0000b400b401035f000000ffffffffffffff")
+# Full record that fixed 42-byte slicing split across two chunks.
+_I154_FULL_AFTER_SHORT = bytes.fromhex(
+    "1a0a0704160d0000b400b401065b0000001b00250f230d0e170f0010120c0000005200ffffffffffffff"
+)
+
+
+class TestSplitT1Records:
+    def test_full_records_only(self):
+        from custom_components.oclean_ble.parser import split_t1_records
+
+        buf = _I154_FULL_LATEST + _I154_FULL_AFTER_SHORT
+        assert split_t1_records(buf) == [_I154_FULL_LATEST, _I154_FULL_AFTER_SHORT]
+
+    def test_short_record_resyncs_following_record(self):
+        from custom_components.oclean_ble.parser import split_t1_records
+
+        buf = _I154_FULL_LATEST + _I154_SHORT + _I154_FULL_AFTER_SHORT
+        records = split_t1_records(buf)
+        assert len(records) == 3
+        assert records[0] == _I154_FULL_LATEST
+        assert records[1] == _I154_SHORT + b"\xff" * 18  # padded to 42
+        assert records[2] == _I154_FULL_AFTER_SHORT  # no longer shifted
+
+    def test_short_record_at_end(self):
+        from custom_components.oclean_ble.parser import split_t1_records
+
+        records = split_t1_records(_I154_FULL_LATEST + _I154_SHORT)
+        assert len(records) == 2
+        assert records[1][:24] == _I154_SHORT
+
+    def test_truncated_trailing_fragment_dropped(self):
+        from custom_components.oclean_ble.parser import split_t1_records
+
+        buf = _I154_FULL_LATEST + _I154_FULL_AFTER_SHORT[:30]
+        assert split_t1_records(buf) == [_I154_FULL_LATEST]
+
+    def test_padding_not_followed_by_record_start_keeps_fixed_layout(self):
+        # Y3P stream records start with 0x00 – never cut there.
+        from custom_components.oclean_ble.parser import split_t1_records
+
+        rec = bytearray(42)
+        rec[17:24] = b"\xff" * 7  # mid-record 0xFF run, followed by 0x00
+        assert split_t1_records(bytes(rec)) == [bytes(rec)]
+
+    def test_short_record_parses_without_areas(self):
+        from custom_components.oclean_ble.parser import split_t1_records
+
+        short = split_t1_records(_I154_SHORT + _I154_FULL_AFTER_SHORT)[0]
+        result = parse_t1_c3385w0_record(short)
+        assert datetime.datetime.fromtimestamp(result[DATA_LAST_BRUSH_TIME]) == datetime.datetime(
+            2026, 10, 5, 13, 36, 47
+        )
+        assert result[DATA_LAST_BRUSH_DURATION] == 180
+        assert DATA_LAST_BRUSH_SCORE not in result
+        assert "last_brush_areas" not in result
+
+    def test_record_after_short_parses_valid_areas(self):
+        from custom_components.oclean_ble.parser import split_t1_records
+
+        rec = split_t1_records(_I154_SHORT + _I154_FULL_AFTER_SHORT)[1]
+        result = parse_t1_c3385w0_record(rec)
+        assert datetime.datetime.fromtimestamp(result[DATA_LAST_BRUSH_TIME]) == datetime.datetime(
+            2026, 10, 7, 4, 22, 13
+        )
+        assert result[DATA_LAST_BRUSH_SCORE] == 82
+        assert all(v != 255 for v in result["last_brush_areas"].values())
+
+    def test_ff_in_gesture_bytes_omits_areas(self):
+        # A record whose gesture region holds 0xFF padding must not report a 255 zone.
+        rec = bytearray(_I154_FULL_LATEST)
+        rec[23] = 0xFF
+        result = parse_t1_c3385w0_record(bytes(rec))
+        assert "last_brush_areas" not in result
+        assert result[DATA_LAST_BRUSH_SCORE] == 99
