@@ -154,6 +154,8 @@ grep -c "DIS read" oclean_ble.log
 
 **Issue #109 fix (2026-06-16):** `parse_t1_c3385w0_record` previously read tooth areas from bytes 11-15, which are the **pressureRatio** buckets (values 50–90), not the per-zone gestureArray. A session therefore looked unbalanced (one zone ≈90, the rest 0). Areas now come from the gestureArray (bytes 23-30), identical to `parse_t1_c3352g_record`. `pressure_ratio` remains a separate field from bytes 11-15. This was the same bug as #72/#105 in the other parser path.
 
+**Short `*B#` records (issue #154, OCLEANY3X):** records are not always 42 bytes. A session without gesture/score data is stored as a 24-byte record (17 data bytes: date, pNum, durations, pressureRatio + 7× `0xFF`). Fixed 42-byte slicing shifted every following record. `split_t1_records()` (parser.py) cuts a record where a ≥7-byte `0xFF` run ends before byte 42 and a plausible year byte follows, then pads it to 42 bytes. `_apply_m18f_metrics` omits areas when the gesture bytes contain `0xFF`. The stream is also complete once `record_count` records are split, since it is shorter than count × 42.
+
 **OCLEANY3P** (Oclean X Pro Elite): Uses 0307. When the device has new unsynced sessions, it responds with the `*B#` (hex `2a4223`) multi-packet stream, reassembled by the coordinator into 42-byte records. **All session data — including per-zone tooth areas — is inline in that record**; there is no separate area/score push.
 
 **Empirically disproven (issue #49 logs + APK C3352g analysis, 2026-06):** the old `021f`/`5100`/`2604` "enrichment push" theory for OCLEANY3P is wrong:

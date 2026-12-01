@@ -92,6 +92,7 @@ from .parser import (
     parse_t1_c3352g_record,
     parse_t1_c3385w0_record,
     parse_y3p_stream_record,
+    split_t1_records,
 )
 from .protocol import UNKNOWN, DeviceProtocol, is_known_model, protocol_for_model
 from .statistics import import_new_sessions
@@ -1227,6 +1228,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             "in_progress": False,
             "buf": bytearray(),
             "expected": 0,
+            "count": 0,
             "parse_fn": parse_t1_c3385w0_record,
         }
 
@@ -1261,14 +1263,14 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             _t1["buf"] = bytearray()
             _t1["expected"] = 0
             _t1["parse_fn"] = parse_t1_c3385w0_record
-            num_records = len(buf) // T1_C3352G_RECORD_SIZE
+            records = split_t1_records(buf)
+            num_records = len(records)
             # OCLEANY3PD uses the APK Y3PD coverage threshold (10) instead of the
             # default (9); all other TYPE1 models use the default.
             _model = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None) or ""
             norm_thr = AREA_COVERAGE_Y3PD_THRESHOLD if _model == "OCLEANY3PD" else AREA_COVERAGE_NORM_THRESHOLD
             _log.debug("*B# reassembly complete: parsing %d record(s)", num_records)
-            for i in range(num_records):
-                chunk = buf[i * T1_C3352G_RECORD_SIZE : (i + 1) * T1_C3352G_RECORD_SIZE]
+            for chunk in records:
                 _accept(parse_fn(chunk, coverage_norm_threshold=norm_thr))
 
         def handler(_sender: Any, raw: bytearray) -> None:
@@ -1288,7 +1290,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     len(_t1["buf"]),
                     _t1["expected"],
                 )
-                if len(_t1["buf"]) >= _t1["expected"]:
+                # Short records (issue #154) make the stream shorter than
+                # count × 42, so also finish once all records are present.
+                if len(_t1["buf"]) >= _t1["expected"] or len(split_t1_records(bytes(_t1["buf"]))) >= _t1["count"]:
                     _flush_t1_buffer()
                 return
 
@@ -1308,6 +1312,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     inline = bytearray(payload[5:])  # bytes already in this packet (from record byte 0)
                     _t1["buf"] = inline
                     _t1["expected"] = total_expected
+                    _t1["count"] = record_count
                     _t1["in_progress"] = True
                     if payload[5] == 0x00:
                         _t1["parse_fn"] = parse_y3p_stream_record
@@ -1325,7 +1330,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                         len(inline),
                         _parser_name,
                     )
-                    if len(inline) >= total_expected:
+                    if len(inline) >= total_expected or len(split_t1_records(bytes(inline))) >= record_count:
                         _flush_t1_buffer()
                     # parse_notification returned {} for this case (deferred branch);
                     # do not call _accept – reassembly handles the data.
@@ -1341,15 +1346,13 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             expected byte count was reached (e.g. slow ESPHome BLE proxy).
             """
             if _t1["in_progress"] and _t1["buf"]:
-                available = len(_t1["buf"])
-                complete = (available // T1_C3352G_RECORD_SIZE) * T1_C3352G_RECORD_SIZE
+                # split_t1_records drops an incomplete trailing fragment itself.
                 _log.debug(
                     "*B# partial flush: %d/%d bytes, flushing %d complete record(s)",
-                    available,
+                    len(_t1["buf"]),
                     _t1["expected"],
-                    available // T1_C3352G_RECORD_SIZE,
+                    len(split_t1_records(bytes(_t1["buf"]))),
                 )
-                _t1["expected"] = complete  # limit flush to complete records only
                 _flush_t1_buffer()
 
         return handler, flush_pending
