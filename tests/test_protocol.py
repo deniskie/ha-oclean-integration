@@ -129,6 +129,14 @@ class TestType1Profile:
         char, cmd = next(p for p in TYPE1.query_commands if p[1] == CMD_QUERY_RUNNING_DATA_T1)
         assert char == SEND_BRUSH_CMD_UUID
 
+    def test_non_session_queries_sent_to_write_char(self):
+        """APK 4.0.4 (C3385w0/C3352g) and 4.0.8 (g/i, g/e): 0303, 0202 and 030201
+        go to fbb85; only 0307 goes to fbb89. Logs confirm: 0303 sent to fbb89
+        never produced a STATE response, 0303 sent to fbb85 always did."""
+        for char, cmd in TYPE1.query_commands:
+            if cmd != CMD_QUERY_RUNNING_DATA_T1:
+                assert char == WRITE_CHAR_UUID, cmd.hex()
+
     def test_standalone_write_char_is_fbb85(self):
         """APK C3376s.java: f12501k = fbb85 for all standalone writes (0206, 0201, 0209, 0217).
         Only 0307 uses f12582C = fbb89. write_char must be WRITE_CHAR_UUID so brush
@@ -294,7 +302,9 @@ class TestNewlyMappedModelIds:
         # (OCLEAN_SEND_BRUSH_CMD_UUID) — exactly the TYPE1 profile.
         proto = protocol_for_model("OCLEANY2")
         assert proto.write_char == WRITE_CHAR_UUID
-        assert {char for char, _cmd in proto.query_commands} == {SEND_BRUSH_CMD_UUID}
+        routing = {cmd: char for char, cmd in proto.query_commands}
+        assert routing[CMD_QUERY_RUNNING_DATA_T1] == SEND_BRUSH_CMD_UUID
+        assert {routing[c] for c in routing if c != CMD_QUERY_RUNNING_DATA_T1} == {WRITE_CHAR_UUID}
 
     def test_ocleany2_plus_stays_unmapped(self):
         # OCLEANY2+ is a different handler (C3352g mode=2) and was not part of
