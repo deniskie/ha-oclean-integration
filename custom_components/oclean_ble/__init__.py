@@ -303,9 +303,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             DOMAIN,
             SERVICE_DELETE_CUSTOM_PROGRAM,
             _handle_delete_custom_program,
-            schema=vol.Schema(
-                {vol.Required("pnum"): vol.All(vol.Coerce(int), vol.Range(min=120, max=255))}
-            ),
+            schema=vol.Schema({vol.Required("pnum"): vol.All(vol.Coerce(int), vol.Range(min=120, max=255))}),
         )
 
     # Initial poll: best-effort and NON-BLOCKING.  Awaiting async_refresh() here

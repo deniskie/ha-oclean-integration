@@ -38,15 +38,22 @@ def _install_ha_stubs() -> None:
     ha_root = _stub("homeassistant")
     ha_root.__version__ = "2025.1.0"
 
+    from enum import Enum, StrEnum
+
     # ---- homeassistant.core ----
     core = _stub("homeassistant.core")
     core.HomeAssistant = MagicMock
     core.ServiceCall = MagicMock
     core.callback = lambda f: f
 
-    # ---- homeassistant.const ----
-    from enum import Enum, StrEnum
+    class SupportsResponse(StrEnum):
+        NONE = "none"
+        OPTIONAL = "optional"
+        ONLY = "only"
 
+    core.SupportsResponse = SupportsResponse
+
+    # ---- homeassistant.const ----
     const = _stub("homeassistant.const")
     const.__version__ = "2025.1.0"
     const.Platform = Enum("Platform", ["SENSOR", "BINARY_SENSOR", "BUTTON", "NUMBER", "SELECT", "SWITCH"])
@@ -73,6 +80,15 @@ def _install_ha_stubs() -> None:
         pass
 
     exc.ConfigEntryNotReady = ConfigEntryNotReady
+
+    class HomeAssistantError(Exception):
+        pass
+
+    class ServiceValidationError(HomeAssistantError):
+        pass
+
+    exc.HomeAssistantError = HomeAssistantError
+    exc.ServiceValidationError = ServiceValidationError
 
     # ---- homeassistant.data_entry_flow ----
     daf = _stub("homeassistant.data_entry_flow")
@@ -125,6 +141,10 @@ def _install_ha_stubs() -> None:
     _stub("homeassistant.helpers")
 
     # ---- homeassistant.helpers.selector ----
+    disp = _stub("homeassistant.helpers.dispatcher")
+    disp.async_dispatcher_connect = MagicMock(return_value=lambda: None)
+    disp.async_dispatcher_send = MagicMock()
+
     sel = _stub("homeassistant.helpers.selector")
 
     class NumberSelectorMode:

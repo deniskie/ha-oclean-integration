@@ -140,7 +140,8 @@ class TestOptions:
 
     def test_y5_options_count(self):
         entity = _make_entity("OCLEANY5")
-        assert len(entity.options) == len(OCLEANY5_SCHEMES)
+        # Names are deduplicated: OCLEANY5 has "Gum Care Cleaning" under two pnums
+        assert len(entity.options) == len({name for name, _ in OCLEANY5_SCHEMES.values()})
 
     def test_legacy_returns_empty_options(self):
         entity = _make_entity("OCLEANA1")

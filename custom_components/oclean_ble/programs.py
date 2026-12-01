@@ -11,6 +11,7 @@ pnum (int) is the identity; JSON forces string keys, coerced on load.
 
 from __future__ import annotations
 
+import builtins
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -63,7 +64,7 @@ class CustomProgramStore:
     async def async_save(
         self,
         name: str,
-        steps: list[tuple[int, int]],
+        steps: builtins.list[tuple[int, int]],
         pnum: int | None = None,
     ) -> int:
         """Create or overwrite a programme; return its pnum.
@@ -80,9 +81,7 @@ class CustomProgramStore:
         else:
             pnum = int(pnum)
             if pnum < MIN_CUSTOM_PNUM:
-                raise ValueError(
-                    f"custom pnum must be >= {MIN_CUSTOM_PNUM} (presets are immutable)"
-                )
+                raise ValueError(f"custom pnum must be >= {MIN_CUSTOM_PNUM} (presets are immutable)")
         self._programs[pnum] = {
             "name": name.strip(),
             "steps": [(int(g), int(d)) for g, d in steps],
