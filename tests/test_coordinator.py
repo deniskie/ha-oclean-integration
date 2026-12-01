@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
+import time
 from datetime import time as dtime
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
@@ -3286,10 +3287,34 @@ class TestFutureSessionTimestamps:
                 "last_session": {"last_brush_time": self._BAD_TS, DATA_LAST_BRUSH_SCORE: 23},
             }
         )
+        before = int(time.time())
         await coord._load_store()
         assert coord._last_session_ts == 0
+        # Backlog gets re-imported, but nothing up to "now" counts as new brushing
+        assert coord._new_session_baseline_ts >= before
         assert "last_brush_time" not in coord._last_raw
         assert DATA_LAST_BRUSH_SCORE not in coord._last_raw
+
+    @pytest.mark.asyncio
+    async def test_load_store_falls_back_to_plausible_last_session(self):
+        coord = _make_coordinator()
+        coord._store.async_load = AsyncMock(
+            return_value={
+                "last_session_ts": self._BAD_TS,
+                "last_session": {"last_brush_time": 1_700_000_000, DATA_LAST_BRUSH_SCORE: 95},
+            }
+        )
+        await coord._load_store()
+        assert coord._last_session_ts == 1_700_000_000
+        assert coord._new_session_baseline_ts == 1_700_000_000
+        assert coord._last_raw[DATA_LAST_BRUSH_SCORE] == 95
+
+    @pytest.mark.asyncio
+    async def test_load_store_discards_non_numeric_ts(self):
+        coord = _make_coordinator()
+        coord._store.async_load = AsyncMock(return_value={"last_session_ts": "garbage"})
+        await coord._load_store()
+        assert coord._last_session_ts == 0
 
     @pytest.mark.asyncio
     async def test_load_store_keeps_plausible_values(self):
@@ -3311,9 +3336,68 @@ class TestFutureSessionTimestamps:
         collected = {"last_brush_time": self._BAD_TS, DATA_LAST_BRUSH_SCORE: 23, "battery": 80}
         kept = coord._drop_future_sessions([good, bad], collected)
         assert kept == [good]
+        # Snapshot rebuilt from the newest plausible session
+        assert collected["last_brush_time"] == 1_700_000_000
+        assert collected[DATA_LAST_BRUSH_SCORE] == 88
+        assert collected["battery"] == 80
+
+    def test_drop_future_sessions_only_bogus_clears_snapshot(self):
+        coord = _make_coordinator()
+        bad = {"last_brush_time": self._BAD_TS, DATA_LAST_BRUSH_SCORE: 23}
+        collected = {"last_brush_time": self._BAD_TS, DATA_LAST_BRUSH_SCORE: 23}
+        assert coord._drop_future_sessions([bad], collected) == []
         assert "last_brush_time" not in collected
         assert DATA_LAST_BRUSH_SCORE not in collected
-        assert collected["battery"] == 80
+
+    def test_enrichment_push_reaches_real_session(self):
+        """A 0000 score push swallowed by the bogus snapshot must end up on the real session."""
+        coord = _make_coordinator()
+        good = {"last_brush_time": 1_700_000_000}
+        bad = {"last_brush_time": self._BAD_TS}
+        # bogus record parsed last, then the timestamp-less score push arrived
+        collected = {"last_brush_time": self._BAD_TS, DATA_LAST_BRUSH_SCORE: 91}
+        kept = coord._drop_future_sessions([good, bad], collected)
+        coord._finalize_sessions(collected, kept)
+        assert kept == [{"last_brush_time": 1_700_000_000, DATA_LAST_BRUSH_SCORE: 91}]
+        assert collected["last_brush_time"] == 1_700_000_000
+        assert collected[DATA_LAST_BRUSH_SCORE] == 91
+
+    @pytest.mark.asyncio
+    async def test_backlog_after_reset_not_counted_as_new(self):
+        """After a poisoned ts reset, re-imported backlog must not bump cooldown or SW counter."""
+        coord = OcleanCoordinator(_make_hass(), "AA:BB:CC:DD:EE:FF", "Oclean", 300, post_brush_cooldown_h=1)
+        coord._store_loaded = True
+        coord._last_session_ts = 0
+        coord._new_session_baseline_ts = 1_700_000_100
+        coord._brush_head_sw_count = 5
+        client = _make_bleak_client()
+        imported: list[list[dict]] = []
+
+        async def fake_setup_and_read(_client, _collected):
+            return [{"last_brush_time": 1_700_000_000}, {"last_brush_time": 1_700_000_050}]
+
+        async def fake_import(_h, _m, _d, sessions, last_ts):
+            imported.append(sessions)
+            return 1_700_000_050
+
+        with (
+            patch("custom_components.oclean_ble.coordinator.bluetooth") as bt_mock,
+            patch(
+                "custom_components.oclean_ble.coordinator.establish_connection",
+                new_callable=AsyncMock,
+                return_value=client,
+            ),
+            patch("custom_components.oclean_ble.coordinator.asyncio.sleep", new_callable=AsyncMock),
+            patch("custom_components.oclean_ble.coordinator.import_new_sessions", side_effect=fake_import),
+            patch.object(coord, "_setup_and_read", side_effect=fake_setup_and_read),
+        ):
+            bt_mock.async_last_service_info.return_value = _make_service_info()
+            await coord._poll_device()
+
+        assert len(imported[0]) == 2  # backlog still re-imported into statistics
+        assert coord._last_session_ts == 1_700_000_050
+        assert coord._cooldown_until == 0
+        assert coord._brush_head_sw_count == 5
 
     def test_drop_future_sessions_keeps_plausible_snapshot(self):
         coord = _make_coordinator()
@@ -3376,6 +3460,24 @@ class TestStatisticsUnitClass:
             assert _unit_class("%") == "unitless"
             assert _unit_class(None) == "unitless"
             assert _unit_class("bogus") is None
+
+    def test_unit_class_kwargs_only_when_schema_supports_it(self):
+        from typing import TypedDict
+
+        from custom_components.oclean_ble.statistics import _unit_class_kwargs
+
+        class NewMeta(TypedDict):
+            unit_of_measurement: str | None
+            unit_class: str | None
+
+        class OldMeta(TypedDict):
+            unit_of_measurement: str | None
+
+        unitless = type("UnitlessRatioConverter", (), {"UNIT_CLASS": "unitless"})
+        with self._with_converter_map({None: unitless}):
+            assert _unit_class_kwargs(NewMeta, None) == {"unit_class": "unitless"}
+            # Older cores have the converter map but reject the unit_class key
+            assert _unit_class_kwargs(OldMeta, None) == {}
 
     def test_unit_class_none_without_mapping(self):
         import types

@@ -445,10 +445,13 @@ MAX_SESSION_TS_FUTURE_SKEW_S = 86400
 def _is_plausible_session_ts(ts: Any, now: float | None = None) -> bool:
     """Return False when *ts* lies more than a day in the future.
 
-    Missing/zero timestamps count as plausible (they simply carry no session).
+    Missing/zero timestamps count as plausible (they simply carry no session);
+    non-numeric values (e.g. a hand-edited store) count as implausible.
     """
     if not ts:
         return True
+    if isinstance(ts, bool) or not isinstance(ts, int | float):
+        return False
     if now is None:
         now = time.time()
     return ts <= now + MAX_SESSION_TS_FUTURE_SKEW_S
@@ -495,6 +498,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # Unix timestamp (seconds) of the newest session already imported into HA statistics.
         # Sessions with last_brush_time > this value are considered new.
         self._last_session_ts: int = 0
+        # Sessions at or below this timestamp are never counted as *new* brushing
+        # (cooldown, SW brush-head counter). Normally 0; set when a poisoned
+        # last_session_ts is reset on load so the device's backlog is re-imported
+        # into statistics without being counted again (issue #172).
+        self._new_session_baseline_ts: int = 0
         self._store_loaded: bool = False
 
         # User-controlled device settings (write-only; state persisted locally).
@@ -961,22 +969,6 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         """Load persisted data from HA storage."""
         stored = await self._store.async_load()
         if stored:
-            self._last_session_ts = stored.get("last_session_ts", 0)
-            if not _is_plausible_session_ts(self._last_session_ts):
-                # A far-future value (e.g. a mis-parsed record) would mark every
-                # real session as "known" forever (issue #172). Reset it.
-                self._log.warning(
-                    "discarding implausible stored last_session_ts=%d (in the future)",
-                    self._last_session_ts,
-                )
-                self._last_session_ts = 0
-            self._area_remind = stored.get("area_remind")
-            self._over_pressure = stored.get("over_pressure")
-            self._remind_switch = stored.get("remind_switch")
-            self._running_switch = stored.get("running_switch")
-            self._brush_head_max_days = stored.get("brush_head_max_days")
-            self._brush_head_sw_count = stored.get("brush_head_sw_count", 0)
-            self._active_scheme_pnum = stored.get("active_scheme_pnum")
             last_session = stored.get("last_session", {})
             if last_session and not _is_plausible_session_ts(last_session.get(DATA_LAST_BRUSH_TIME)):
                 self._log.warning(
@@ -984,6 +976,30 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     last_session.get(DATA_LAST_BRUSH_TIME),
                 )
                 last_session = {}
+            stored_ts = stored.get("last_session_ts", 0)
+            if _is_plausible_session_ts(stored_ts):
+                self._last_session_ts = stored_ts
+            else:
+                # A far-future value (e.g. a mis-parsed record) would mark every
+                # real session as "known" forever (issue #172). Fall back to the
+                # newest plausible stored session; sessions up to that point (or up
+                # to now) are re-imported into statistics (idempotent upsert) but
+                # not counted as new brushing.
+                fallback = last_session.get(DATA_LAST_BRUSH_TIME) or 0
+                self._log.warning(
+                    "discarding implausible stored last_session_ts=%s (in the future), falling back to %d",
+                    stored_ts,
+                    fallback,
+                )
+                self._last_session_ts = fallback
+                self._new_session_baseline_ts = fallback or int(time.time())
+            self._area_remind = stored.get("area_remind")
+            self._over_pressure = stored.get("over_pressure")
+            self._remind_switch = stored.get("remind_switch")
+            self._running_switch = stored.get("running_switch")
+            self._brush_head_max_days = stored.get("brush_head_max_days")
+            self._brush_head_sw_count = stored.get("brush_head_sw_count", 0)
+            self._active_scheme_pnum = stored.get("active_scheme_pnum")
             if last_session:
                 self._last_raw.update(last_session)
             self._log.debug(
@@ -1071,13 +1087,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         self.last_poll_successful = True
         collected[DATA_LAST_POLL] = int(time.time())
 
-        # Drop sessions dated in the future: a mis-parsed record must never become
-        # the "newest" session, or it poisons last_session_ts and the no-regress
-        # guard keeps it forever (issue #172).
-        all_sessions = self._drop_future_sessions(all_sessions, collected)
-
         # Count new sessions before _import_new_sessions updates _last_session_ts
-        new_session_count = sum(1 for s in all_sessions if s.get(DATA_LAST_BRUSH_TIME, 0) > self._last_session_ts)
+        count_threshold = max(self._last_session_ts, self._new_session_baseline_ts)
+        new_session_count = sum(1 for s in all_sessions if s.get(DATA_LAST_BRUSH_TIME, 0) > count_threshold)
 
         # Import new sessions into HA long-term statistics
         if all_sessions:
@@ -1170,6 +1182,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         handler, flush_pending = self._make_notification_handler(collected, all_sessions, seen_ts, session_received)
 
         await self._run_ble_queries(client, collected, all_sessions, session_received, handler, flush_pending)
+        # Drop sessions dated in the future BEFORE enrichment is merged into the
+        # newest session: a mis-parsed record must never become the "newest"
+        # session, or it swallows the score/areas pushes, poisons last_session_ts
+        # and the no-regress guard keeps it forever (issue #172).
+        all_sessions = self._drop_future_sessions(all_sessions, collected)
         self._finalize_sessions(collected, all_sessions)
         return all_sessions
 
@@ -1576,21 +1593,41 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
     def _drop_future_sessions(
         self, all_sessions: list[dict[str, Any]], collected: dict[str, Any]
     ) -> list[dict[str, Any]]:
-        """Remove sessions with an implausible future timestamp (issue #172)."""
-        kept = []
+        """Remove sessions with an implausible future timestamp (issue #172).
+
+        When the polled snapshot in *collected* came from such a session, it is
+        rebuilt from the newest plausible session. Enrichment values (score/areas/
+        pressure) that differ from the bogus record's own values came from a
+        timestamp-less push (0000/2604) and are kept, so _finalize_sessions can
+        still attach them to the real latest session.
+        """
+        kept: list[dict[str, Any]] = []
+        dropped: list[dict[str, Any]] = []
         for session in all_sessions:
             ts = session.get(DATA_LAST_BRUSH_TIME)
             if _is_plausible_session_ts(ts):
                 kept.append(session)
             else:
+                dropped.append(session)
                 self._log.warning("dropped session with implausible future ts=%s", ts)
+
         if not _is_plausible_session_ts(collected.get(DATA_LAST_BRUSH_TIME)):
             self._log.warning(
                 "ignoring polled session snapshot with implausible future ts=%s",
                 collected.get(DATA_LAST_BRUSH_TIME),
             )
+            bogus = max(dropped, key=lambda s: s.get(DATA_LAST_BRUSH_TIME, 0)) if dropped else {}
+            pushed = {
+                k: collected[k]
+                for k in _ENRICHMENT_KEYS
+                if k in collected and (k not in bogus or collected[k] != bogus[k])
+            }
             for key in _SESSION_SNAPSHOT_KEYS:
                 collected.pop(key, None)
+            if kept:
+                latest = max(kept, key=lambda s: s.get(DATA_LAST_BRUSH_TIME, 0))
+                collected.update({k: latest[k] for k in _SESSION_SNAPSHOT_KEYS if k in latest})
+            collected.update(pushed)
         return kept
 
     def _lookup_device_entry(self, device_registry: Any) -> Any:
