@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import sys
 from datetime import time as dtime
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
@@ -3256,3 +3257,131 @@ class TestSubscribeNoCccdEsphome:
 
         assert await _try_subscribe_no_cccd(client, self._UUID, MagicMock(), MagicMock()) is True
         client.start_notify.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# Future-dated session timestamps (issue #172)
+# ---------------------------------------------------------------------------
+
+
+class TestFutureSessionTimestamps:
+    _BAD_TS = 9_021_333_678  # value from issue #172 (year 2255)
+
+    def test_plausibility_helper(self):
+        from custom_components.oclean_ble.coordinator import _is_plausible_session_ts
+
+        now = 1_796_056_786
+        assert _is_plausible_session_ts(now, now)
+        assert _is_plausible_session_ts(now + 3600, now)  # small clock drift
+        assert _is_plausible_session_ts(0, now)
+        assert _is_plausible_session_ts(None, now)
+        assert not _is_plausible_session_ts(self._BAD_TS, now)
+
+    @pytest.mark.asyncio
+    async def test_load_store_resets_future_last_session_ts(self):
+        coord = _make_coordinator()
+        coord._store.async_load = AsyncMock(
+            return_value={
+                "last_session_ts": self._BAD_TS,
+                "last_session": {"last_brush_time": self._BAD_TS, DATA_LAST_BRUSH_SCORE: 23},
+            }
+        )
+        await coord._load_store()
+        assert coord._last_session_ts == 0
+        assert "last_brush_time" not in coord._last_raw
+        assert DATA_LAST_BRUSH_SCORE not in coord._last_raw
+
+    @pytest.mark.asyncio
+    async def test_load_store_keeps_plausible_values(self):
+        coord = _make_coordinator()
+        coord._store.async_load = AsyncMock(
+            return_value={
+                "last_session_ts": 1_700_000_000,
+                "last_session": {"last_brush_time": 1_700_000_000, DATA_LAST_BRUSH_SCORE: 95},
+            }
+        )
+        await coord._load_store()
+        assert coord._last_session_ts == 1_700_000_000
+        assert coord._last_raw[DATA_LAST_BRUSH_SCORE] == 95
+
+    def test_drop_future_sessions(self):
+        coord = _make_coordinator()
+        good = {"last_brush_time": 1_700_000_000, DATA_LAST_BRUSH_SCORE: 88}
+        bad = {"last_brush_time": self._BAD_TS, DATA_LAST_BRUSH_SCORE: 23}
+        collected = {"last_brush_time": self._BAD_TS, DATA_LAST_BRUSH_SCORE: 23, "battery": 80}
+        kept = coord._drop_future_sessions([good, bad], collected)
+        assert kept == [good]
+        assert "last_brush_time" not in collected
+        assert DATA_LAST_BRUSH_SCORE not in collected
+        assert collected["battery"] == 80
+
+    def test_drop_future_sessions_keeps_plausible_snapshot(self):
+        coord = _make_coordinator()
+        collected = {"last_brush_time": 1_700_000_000, DATA_LAST_BRUSH_SCORE: 88}
+        assert coord._drop_future_sessions([], collected) == []
+        assert collected[DATA_LAST_BRUSH_SCORE] == 88
+
+
+# ---------------------------------------------------------------------------
+# Device registry lookup (issue #170)
+# ---------------------------------------------------------------------------
+
+
+class TestLookupDeviceEntry:
+    def test_uses_identifier_lookup_with_config_entry(self):
+        coord = _make_coordinator()
+        coord.config_entry = MagicMock(entry_id="entry-1")
+        dev_reg = MagicMock()
+        dev_reg.async_get_device_by_identifier.return_value = "dev"
+        assert coord._lookup_device_entry(dev_reg) == "dev"
+        dev_reg.async_get_device_by_identifier.assert_called_once_with(("oclean_ble", coord._mac), "entry-1")
+        dev_reg.async_get_device.assert_not_called()
+
+    def test_falls_back_on_older_cores(self):
+        coord = _make_coordinator()
+        coord.config_entry = MagicMock(entry_id="entry-1")
+        dev_reg = MagicMock(spec=["async_get_device"])
+        dev_reg.async_get_device.return_value = "old"
+        assert coord._lookup_device_entry(dev_reg) == "old"
+        dev_reg.async_get_device.assert_called_once_with(identifiers={("oclean_ble", coord._mac)})
+
+    def test_falls_back_without_config_entry(self):
+        coord = _make_coordinator()
+        dev_reg = MagicMock()
+        dev_reg.async_get_device.return_value = "old"
+        assert coord._lookup_device_entry(dev_reg) == "old"
+        dev_reg.async_get_device_by_identifier.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Statistics metadata unit_class (issue #171)
+# ---------------------------------------------------------------------------
+
+
+class TestStatisticsUnitClass:
+    def _with_converter_map(self, mapping):
+        import types
+
+        mod = types.ModuleType("homeassistant.components.recorder.statistics")
+        mod.STATISTIC_UNIT_TO_UNIT_CONVERTER = mapping
+        return patch.dict(sys.modules, {"homeassistant.components.recorder.statistics": mod})
+
+    def test_unit_class_from_converter(self):
+        from custom_components.oclean_ble.statistics import _unit_class
+
+        duration = type("DurationConverter", (), {"UNIT_CLASS": "duration"})
+        unitless = type("UnitlessRatioConverter", (), {"UNIT_CLASS": "unitless"})
+        with self._with_converter_map({"s": duration, "%": unitless, None: unitless}):
+            assert _unit_class("s") == "duration"
+            assert _unit_class("%") == "unitless"
+            assert _unit_class(None) == "unitless"
+            assert _unit_class("bogus") is None
+
+    def test_unit_class_none_without_mapping(self):
+        import types
+
+        from custom_components.oclean_ble.statistics import _unit_class
+
+        mod = types.ModuleType("homeassistant.components.recorder.statistics")
+        with patch.dict(sys.modules, {"homeassistant.components.recorder.statistics": mod}):
+            assert _unit_class("s") is None

@@ -437,6 +437,23 @@ _TZ_OFFSETS_MIN: tuple[int, ...] = (
 )
 
 
+#: Tolerance for session timestamps ahead of the HA clock (device clock drift,
+#: timezone handling). Anything beyond this is a mis-parsed record (issue #172).
+MAX_SESSION_TS_FUTURE_SKEW_S = 86400
+
+
+def _is_plausible_session_ts(ts: Any, now: float | None = None) -> bool:
+    """Return False when *ts* lies more than a day in the future.
+
+    Missing/zero timestamps count as plausible (they simply carry no session).
+    """
+    if not ts:
+        return True
+    if now is None:
+        now = time.time()
+    return ts <= now + MAX_SESSION_TS_FUTURE_SKEW_S
+
+
 def _oclean_tz_index(offset_minutes: int) -> int:
     """Return the 1-based Oclean timezone index closest to *offset_minutes*."""
     return min(range(len(_TZ_OFFSETS_MIN)), key=lambda i: abs(_TZ_OFFSETS_MIN[i] - offset_minutes)) + 1
@@ -945,6 +962,14 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         stored = await self._store.async_load()
         if stored:
             self._last_session_ts = stored.get("last_session_ts", 0)
+            if not _is_plausible_session_ts(self._last_session_ts):
+                # A far-future value (e.g. a mis-parsed record) would mark every
+                # real session as "known" forever (issue #172). Reset it.
+                self._log.warning(
+                    "discarding implausible stored last_session_ts=%d (in the future)",
+                    self._last_session_ts,
+                )
+                self._last_session_ts = 0
             self._area_remind = stored.get("area_remind")
             self._over_pressure = stored.get("over_pressure")
             self._remind_switch = stored.get("remind_switch")
@@ -953,6 +978,12 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self._brush_head_sw_count = stored.get("brush_head_sw_count", 0)
             self._active_scheme_pnum = stored.get("active_scheme_pnum")
             last_session = stored.get("last_session", {})
+            if last_session and not _is_plausible_session_ts(last_session.get(DATA_LAST_BRUSH_TIME)):
+                self._log.warning(
+                    "discarding stored last session with implausible ts=%s (in the future)",
+                    last_session.get(DATA_LAST_BRUSH_TIME),
+                )
+                last_session = {}
             if last_session:
                 self._last_raw.update(last_session)
             self._log.debug(
@@ -1039,6 +1070,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         self.last_poll_successful = True
         collected[DATA_LAST_POLL] = int(time.time())
+
+        # Drop sessions dated in the future: a mis-parsed record must never become
+        # the "newest" session, or it poisons last_session_ts and the no-regress
+        # guard keeps it forever (issue #172).
+        all_sessions = self._drop_future_sessions(all_sessions, collected)
 
         # Count new sessions before _import_new_sessions updates _last_session_ts
         new_session_count = sum(1 for s in all_sessions if s.get(DATA_LAST_BRUSH_TIME, 0) > self._last_session_ts)
@@ -1520,7 +1556,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         if sw_version or model_id:
             try:
                 device_registry = dr.async_get(self.hass)
-                device_entry = device_registry.async_get_device(identifiers={(DOMAIN, self._mac)})
+                device_entry = self._lookup_device_entry(device_registry)
                 if device_entry:
                     device_registry.async_update_device(
                         device_entry.id,
@@ -1536,6 +1572,41 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     )
             except Exception as err:  # noqa: BLE001
                 self._log.debug("device registry update skipped: %s", err)
+
+    def _drop_future_sessions(
+        self, all_sessions: list[dict[str, Any]], collected: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """Remove sessions with an implausible future timestamp (issue #172)."""
+        kept = []
+        for session in all_sessions:
+            ts = session.get(DATA_LAST_BRUSH_TIME)
+            if _is_plausible_session_ts(ts):
+                kept.append(session)
+            else:
+                self._log.warning("dropped session with implausible future ts=%s", ts)
+        if not _is_plausible_session_ts(collected.get(DATA_LAST_BRUSH_TIME)):
+            self._log.warning(
+                "ignoring polled session snapshot with implausible future ts=%s",
+                collected.get(DATA_LAST_BRUSH_TIME),
+            )
+            for key in _SESSION_SNAPSHOT_KEYS:
+                collected.pop(key, None)
+        return kept
+
+    def _lookup_device_entry(self, device_registry: Any) -> Any:
+        """Return this device's registry entry.
+
+        HA 2026.9 deprecated ``async_get_device(identifiers=...)`` because
+        identifiers are only unique per config entry (issue #170); the
+        replacement takes the identifier plus the config entry id.  Older cores
+        lack it, so fall back to the old lookup there.
+        """
+        identifier = (DOMAIN, self._mac)
+        entry = getattr(self, "config_entry", None)
+        by_identifier = getattr(device_registry, "async_get_device_by_identifier", None)
+        if entry is not None and callable(by_identifier):
+            return by_identifier(identifier, entry.entry_id)
+        return device_registry.async_get_device(identifiers={identifier})
 
     async def _calibrate_time(self, client: BleakClient) -> None:
         """Send time-calibration command appropriate for the active protocol.

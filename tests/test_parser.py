@@ -2602,7 +2602,18 @@ class TestParseDeviceSettingsResponse:
         payload = bytes([0x50, 0x01, 0x01, 0x01, 0x02, 0x04])
         result = _parse_device_settings_response(payload)
         assert result[DATA_BRUSH_MODE] == 4
-        assert result[DATA_BATTERY] == 0x50  # byte 0 = 80
+        # Short frames reuse byte 0 for other data; battery only from the full layout (#161)
+        assert DATA_BATTERY not in result
+
+    def test_a1a_clock_frame_does_not_set_battery(self):
+        # OCLEANA1a 10-byte clock frame: byte 0 = year-2000 (0x1A = 26), issue #161
+        result = _parse_device_settings_response(bytes.fromhex("1a0b0611293701010000"))
+        assert DATA_BATTERY not in result
+
+    def test_a1a_18_byte_frame_does_not_set_battery(self):
+        # OCLEANA1a 18-byte frame: byte 0 = flags (0x23 = 35), issue #161
+        result = _parse_device_settings_response(bytes.fromhex("231c6aee035300000000003e0020ec00014c"))
+        assert DATA_BATTERY not in result
 
     def test_too_short_returns_empty(self):
         assert _parse_device_settings_response(b"") == {}

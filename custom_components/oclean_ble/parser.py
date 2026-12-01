@@ -51,6 +51,9 @@ _LOGGER = logging.getLogger(__name__)
 
 # Earliest plausible session year for any Oclean device.
 _MIN_YEAR = 2015
+#: Length of the full 0302 device-settings layout (APK C3367n0); shorter 0302
+#: frames reuse byte 0 for other data (issue #161).
+_DEVICE_SETTINGS_FULL_LEN = 32
 # Base year used in Oclean's year encoding (device stores year - 2000).
 _YEAR_2000 = 2000
 # Minimum payload sizes for each binary record format.
@@ -1199,9 +1202,13 @@ def _parse_device_settings_response(payload: bytes) -> dict[str, Any]:
     # byte 0: batteryLevel (APK: C3385w0_fallback, also confirmed for OCLEANA1)
     # Redundant with 0303 byte 3 and 0x2A19, but serves as a reliable fallback
     # when the other sources fail (e.g. OCLEANA1 battery freeze issue #7).
-    batt = int(payload[0])
-    if 0 <= batt <= 100:
-        result[DATA_BATTERY] = batt
+    # Only trusted in the full (>= 32-byte) layout: OCLEANA1a also pushes a short
+    # 18-byte frame (byte 0 = flags, 0x23) and a 10-byte clock frame (byte 0 =
+    # year-2000, 0x1A in 2026) under the same 0302 prefix (issue #161).
+    if len(payload) >= _DEVICE_SETTINGS_FULL_LEN:
+        batt = int(payload[0])
+        if 0 <= batt <= 100:
+            result[DATA_BATTERY] = batt
 
     result[DATA_BRUSH_MODE] = int(payload[5])
 
