@@ -2527,12 +2527,9 @@ class TestLogDeviceSettingsResponse:
         assert result[DATA_BRUSH_HEAD_USAGE] == 17
         assert result[DATA_BRUSH_HEAD_DAYS] == 42
 
-    def test_short_payload_no_brush_head_counters(self):
-        """Payloads shorter than 32 bytes return modeNum but not brush-head counters."""
-        result = _parse_device_settings_response(bytes(31))
-        assert DATA_BRUSH_MODE in result
-        assert DATA_BRUSH_HEAD_USAGE not in result
-        assert DATA_BRUSH_HEAD_DAYS not in result
+    def test_short_payload_ignored(self):
+        """Payloads shorter than the 32-byte layout are a different frame type (#161)."""
+        assert _parse_device_settings_response(bytes(31)) == {}
         assert _parse_device_settings_response(b"") == {}
 
     def test_routed_via_parse_notification(self):
@@ -2598,11 +2595,22 @@ class TestParseDeviceSettingsResponse:
         result = _parse_device_settings_response(bytes(payload))
         assert DATA_BATTERY not in result
 
-    def test_exact_6_bytes_accepted(self):
+    def test_short_6_byte_frame_ignored(self):
+        # Short frames reuse bytes 0 and 5 for other data; only the full layout counts (#161)
         payload = bytes([0x50, 0x01, 0x01, 0x01, 0x02, 0x04])
-        result = _parse_device_settings_response(payload)
-        assert result[DATA_BRUSH_MODE] == 4
-        assert result[DATA_BATTERY] == 0x50  # byte 0 = 80
+        assert _parse_device_settings_response(payload) == {}
+
+    def test_a1a_clock_frame_ignored(self):
+        # OCLEANA1a 10-byte clock frame: byte 0 = year-2000 (0x1A = 26), byte 5 = minute, issue #161
+        result = _parse_device_settings_response(bytes.fromhex("1a0b0611293701010000"))
+        assert DATA_BATTERY not in result
+        assert DATA_BRUSH_MODE not in result
+
+    def test_a1a_18_byte_frame_ignored(self):
+        # OCLEANA1a 18-byte frame: byte 0 = flags (0x23 = 35), byte 5 = 0x53, issue #161
+        result = _parse_device_settings_response(bytes.fromhex("231c6aee035300000000003e0020ec00014c"))
+        assert DATA_BATTERY not in result
+        assert DATA_BRUSH_MODE not in result
 
     def test_too_short_returns_empty(self):
         assert _parse_device_settings_response(b"") == {}

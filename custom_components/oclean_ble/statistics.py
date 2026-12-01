@@ -44,6 +44,35 @@ def _mean_metadata_kwargs() -> dict[str, Any]:
         return {"has_mean": True}
 
 
+def _unit_class(unit: str | None) -> str | None:
+    """Return the recorder unit class for *unit* (issue #171).
+
+    HA 2025.11 requires ``unit_class`` in StatisticMetaData and warns when it
+    is missing. Derive it the way the recorder itself does: via the unit
+    converter registered for the statistic unit (``s`` → duration, ``%``/None
+    → unitless). Unknown units, or cores without the mapping, yield None.
+    """
+    try:
+        from homeassistant.components.recorder.statistics import STATISTIC_UNIT_TO_UNIT_CONVERTER
+    except ImportError:
+        return None
+    converter = STATISTIC_UNIT_TO_UNIT_CONVERTER.get(unit)
+    return getattr(converter, "UNIT_CLASS", None) if converter is not None else None
+
+
+def _unit_class_kwargs(metadata_cls: Any, unit: str | None) -> dict[str, Any]:
+    """Return ``{"unit_class": ...}`` only on cores whose metadata schema knows it.
+
+    ``STATISTIC_UNIT_TO_UNIT_CONVERTER`` predates the ``unit_class`` metadata
+    key by years, so its presence says nothing about whether the recorder
+    accepts the key. Older cores reject unknown StatisticMetaData keys, which
+    would fail every import — check the TypedDict's own keys instead.
+    """
+    if "unit_class" not in getattr(metadata_cls, "__annotations__", {}):
+        return {}
+    return {"unit_class": _unit_class(unit)}
+
+
 def _load_recorder_api():
     """Load recorder statistics API lazily (absent on some HA setups).
 
@@ -126,6 +155,7 @@ async def import_new_sessions(
             source=DOMAIN,
             statistic_id=f"{DOMAIN}:{mac_slug}_{stat_suffix}",
             unit_of_measurement=unit,
+            **_unit_class_kwargs(StatisticMetaData, unit),
         )
         try:
             async_add_external_statistics(hass, metadata, stat_rows)
@@ -166,6 +196,7 @@ async def import_new_sessions(
             source=DOMAIN,
             statistic_id=f"{DOMAIN}:{mac_slug}_area_{zone_name}",
             unit_of_measurement=None,
+            **_unit_class_kwargs(StatisticMetaData, None),
         )
         try:
             async_add_external_statistics(hass, metadata, stat_rows)
