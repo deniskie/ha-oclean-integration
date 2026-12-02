@@ -268,19 +268,19 @@ def protocol_for_model(model_id: str | None) -> DeviceProtocol:
     return _MODEL_MAP.get(model_id, TYPE1)
 
 
-#: Models that additionally get the ``020E`` + 4-byte BE Unix-timestamp
-#: calibration after the TYPE1 ``0201`` datetime (issue #155). OCLEANY3PB
-#: (X Pro Digital, FW 1.0.2.5) ignores ``0201``: its records keep year=0 /
-#: month=0. The model is newer than both decompiled APKs; the Y3P family's
-#: C3352g handler uses ``020E`` + timestamp in mode 2 (``AbstractC0002b.m25m``),
-#: so that is the most likely format. Unknown commands are ignored by Oclean
-#: firmware, so sending both is safe.
-TIMESTAMP_CALIBRATION_MODELS: frozenset[str] = frozenset({"OCLEANY3PB"})
+#: Models that get ``0213 02`` (setBindingSuccess) after the TYPE1 ``0201``
+#: datetime, exactly like the official app (issue #155). OCLEANY3PB (X Pro
+#: Digital) stores sessions with month=0 although ``0201`` sets its clock for the
+#: running connection. APK 4.0.8 ``g/g.java`` (OCLEAN_0003) sends on every
+#: connection ``0201`` (calibrationTime -> B() -> L("")) and ``0213 02``
+#: (setBindingSuccess -> i0); it has no ``020E`` at all, so v1.5.1's extra
+#: ``020E`` was dropped. Whether ``0213 02`` keeps the clock is unconfirmed.
+BINDING_CONFIRM_MODELS: frozenset[str] = frozenset({"OCLEANY3PB"})
 
 
-def needs_timestamp_calibration(model_id: str | None) -> bool:
-    """True if *model_id* also needs the 020E timestamp calibration (issue #155)."""
-    return bool(model_id) and model_id in TIMESTAMP_CALIBRATION_MODELS
+def needs_binding_confirmation(model_id: str | None) -> bool:
+    """True if *model_id* gets the app's ``0213 02`` after time calibration (issue #155)."""
+    return bool(model_id) and model_id in BINDING_CONFIRM_MODELS
 
 
 def is_known_model(model_id: str | None) -> bool:

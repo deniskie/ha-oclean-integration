@@ -53,6 +53,9 @@ CMD_QUERY_STATUS = bytes.fromhex("0303")  # mo5295Q0 – all types
 # made the brush always report zero records (issue #155). Kept for reference only.
 CMD_CLEAR_RUNNING_DATA = bytes.fromhex("0202")  # DO NOT SEND during polling
 CMD_CALIBRATE_TIME_PREFIX = bytes.fromhex("020E")  # mo5289B Type 0: + 4-byte BE unix timestamp
+# setBindingSuccess(true): 0213 + p(true)=0x02 (APK 4.0.8 g/d.p, f10187r=2). The app
+# sends it on every connection (connect queue item 22); we send it to OCLEANY3PB only.
+CMD_SET_BINDING_SUCCESS = bytes.fromhex("021302")
 CMD_CALIBRATE_TIME_T1_PREFIX = bytes.fromhex("0201")  # mo5292L Type 1 (C3352g): + 8-byte datetime payload
 CMD_QUERY_RUNNING_DATA = bytes.fromhex("0308")  # mo5299S0 Type 0 / C3340b1 – fetch brush records
 CMD_QUERY_RUNNING_DATA_T1 = bytes.fromhex("0307")  # Type 1 (Oclean X): send to SEND_BRUSH_CMD_UUID

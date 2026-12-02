@@ -17,7 +17,8 @@ _X20_STATE = bytes.fromhex("0303020ff260")  # logs/20260309_#37_merlin_X20_oclea
 _Y3PB_SETTINGS = bytes.fromhex("03021a0c0207252700010f00f00046005f040001")  # issue #155 comment (07:37)
 
 _SRC_0201 = "issue #155: Y3MH accepts 0201; other TYPE1 models assumed"
-_SRC_020E_NO = "assumed (only Y3PB confirmed to need 020E)"
+_SRC_020E_NO = "assumed (020E is the TYPE0 command; no TYPE1 capture shows it acting)"
+_SRC_KEEPS_CLOCK = "full/no-year records carry dated sessions across polls (logs/)"
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class DeviceProfile:
     accepts_020e: bool
     has_receive_brush: bool
     fbb86_has_cccd: bool
+    keeps_clock_across_connections: bool
     state_frame: bytes
     settings_frame: bytes | None
     sources: dict[str, str] = field(default_factory=dict)
@@ -46,7 +48,12 @@ def _type1(
     state_frame: bytes,
     sources: dict[str, str],
 ) -> DeviceProfile:
-    base = {"ignores_0201": _SRC_0201, "accepts_020e": _SRC_020E_NO, "settings_frame": "no capture (no reply modelled)"}
+    base = {
+        "ignores_0201": _SRC_0201,
+        "accepts_020e": _SRC_020E_NO,
+        "keeps_clock": _SRC_KEEPS_CLOCK,
+        "settings_frame": "no capture (no reply modelled)",
+    }
     return DeviceProfile(
         model_id=model_id,
         hw_revision=hw,
@@ -57,6 +64,7 @@ def _type1(
         accepts_020e=False,
         has_receive_brush=True,
         fbb86_has_cccd=True,
+        keeps_clock_across_connections=True,
         state_frame=state_frame,
         settings_frame=None,
         sources={**base, **sources},
@@ -124,16 +132,19 @@ PROFILES: dict[str, DeviceProfile] = {
             sw_version="1.0.2.5",
             status="partial",
             start_clock=ClockState.NEVER_SET,
-            ignores_0201=True,
-            accepts_020e=True,
+            ignores_0201=False,
+            accepts_020e=False,
             has_receive_brush=True,
             fbb86_has_cccd=True,
+            keeps_clock_across_connections=False,
             state_frame=_Y3P_STATE,
             settings_frame=_Y3PB_SETTINGS,
             sources={
                 "start_clock": "issue #155: records 00 00 02 00 09 1f (year 0, month 0)",
-                "ignores_0201": "issue #155: 0201 has no effect on the Y3PB clock",
-                "accepts_020e": "issue #155 (v1.5.0 test): 0302 reply shows correct time after 020E",
+                "ignores_0201": "APK 4.0.8 g/g.java:137-151 — 0201 is the only clock command; "
+                "#155 (2026-12-02 08:59): 0302 shows the calibrated time in the same poll",
+                "accepts_020e": "APK 4.0.8 g/g.java has no 020E (not sent, not in its reply switch)",
+                "keeps_clock": "#155 (2026-12-02 08:59): sessions brushed between polls stored with month=0",
                 "state_frame": "assumed (borrowed from Y3P)",
                 "settings_frame": "issue #155 comment, 0302 reply at 07:37",
                 "dis": "logs/155/oclean_y3pb_debug.log (sw 1.0.2.5, hw HH 00 03 00 04)",
@@ -162,12 +173,14 @@ PROFILES: dict[str, DeviceProfile] = {
             accepts_020e=False,
             has_receive_brush=False,
             fbb86_has_cccd=False,
+            keeps_clock_across_connections=True,
             state_frame=_Y3MH_STATE,
             settings_frame=None,
             sources={
                 "start_clock": "assumed (no A1 session capture)",
                 "ignores_0201": "assumed",
                 "accepts_020e": "assumed",
+                "keeps_clock": "assumed",
                 "state_frame": "assumed (borrowed from Y3MH)",
                 "settings_frame": "no capture",
                 "has_receive_brush": "CLAUDE.md: fbb86 READ, no fbb90 session push captured",

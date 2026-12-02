@@ -51,6 +51,7 @@ from .const import (
     CMD_QUERY_RUNNING_DATA_NEXT,
     CMD_REMIND_SWITCH,
     CMD_RUNNING_SWITCH,
+    CMD_SET_BINDING_SUCCESS,
     CMD_SET_BRUSH_SCHEME,
     CMD_SET_BRUSH_SCHEME_CONT,
     DATA_BATTERY,
@@ -99,7 +100,7 @@ from .protocol import (
     UNKNOWN,
     DeviceProtocol,
     is_known_model,
-    needs_timestamp_calibration,
+    needs_binding_confirmation,
     protocol_for_model,
 )
 from .statistics import import_new_sessions
@@ -1719,11 +1720,12 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             cal_cmd = self._timestamp_calibration_cmd()
         await self._write_calibration(client, cal_cmd)
 
-        # Some TYPE1 models ignore 0201 and only accept 020E + timestamp (issue #155).
+        # OCLEANY3PB: the app follows 0201 with setBindingSuccess (0213 02) on every
+        # connection (APK g/g.java); sessions otherwise keep month=0 (issue #155).
         model_id = self._last_raw.get(DATA_MODEL_ID)
-        if self._protocol.uses_t1_calibration and needs_timestamp_calibration(model_id):
-            self._log.debug("additional 020E timestamp calibration for %s", model_id)
-            await self._write_calibration(client, self._timestamp_calibration_cmd())
+        if self._protocol.uses_t1_calibration and needs_binding_confirmation(model_id):
+            self._log.debug("binding confirmation 0213 02 sent for %s", model_id)
+            await self._write_calibration(client, CMD_SET_BINDING_SUCCESS)
 
     def _timestamp_calibration_cmd(self) -> bytes:
         """Return 020E + 4-byte big-endian Unix timestamp (mo5289B / m25m)."""

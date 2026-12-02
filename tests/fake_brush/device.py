@@ -104,6 +104,11 @@ class FakeOcleanBrush:
         self.sessions.append(session)
         return session
 
+    def disconnect(self) -> None:
+        """BLE link dropped. OCLEANY3PB forgets the calibrated clock (#155)."""
+        if not self.profile.keeps_clock_across_connections:
+            self.clock = ClockState.NEVER_SET
+
     # -- GATT ---------------------------------------------------------------
 
     def dis(self, uuid: str) -> bytes | None:
@@ -162,7 +167,7 @@ class FakeOcleanBrush:
 
     def _on_020e(self, data: bytes) -> tuple[Outcome, list[Reply]]:
         if not self.profile.accepts_020e:
-            return "ignored", []
+            return "ignored", []  # TYPE1 handlers have no 020E reply
         self.clock = ClockState.FULL
         return "handled", [self._ack(data[:2])]
 

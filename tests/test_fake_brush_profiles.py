@@ -28,7 +28,14 @@ def test_profile_key_matches_model_id(p):
 
 @pytest.mark.parametrize("p", PROFILES.values(), ids=lambda p: p.model_id)
 def test_every_behaviour_has_a_source(p):
-    assert set(p.sources) >= {"start_clock", "ignores_0201", "accepts_020e", "state_frame", "settings_frame"}
+    assert set(p.sources) >= {
+        "start_clock",
+        "ignores_0201",
+        "accepts_020e",
+        "keeps_clock",
+        "state_frame",
+        "settings_frame",
+    }
     assert all(v for v in p.sources.values())
 
 
@@ -46,15 +53,17 @@ def test_status_is_known(p):
 
 def test_y3pb_quirks():
     p = PROFILES["OCLEANY3PB"]
-    assert p.ignores_0201
-    assert p.accepts_020e
+    # APK 4.0.8 g/g.java: 0201 is the only clock command, 020E does not exist (#155)
+    assert not p.ignores_0201
+    assert not p.accepts_020e
+    assert not p.keeps_clock_across_connections
     assert p.start_clock is ClockState.NEVER_SET
     assert p.settings_frame == bytes.fromhex("03021a0c0207252700010f00f00046005f040001")
 
 
 def test_only_y3pb_has_y3pb_quirks():
     others = [p for p in PROFILES.values() if p.model_id != "OCLEANY3PB"]
-    assert not any(p.ignores_0201 or p.accepts_020e for p in others)
+    assert not any(p.ignores_0201 or p.accepts_020e or not p.keeps_clock_across_connections for p in others)
 
 
 def test_y3_and_y3p_start_without_year():
