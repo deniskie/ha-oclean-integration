@@ -529,6 +529,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         self._remind_switch: bool | None = None
         self._running_switch: bool | None = None
         self._brush_head_max_days: int | None = None
+        # Today's total brushing time for the Duration Rating (APK daily timeLongRatio).
+        self._daily_brush_date: str | None = None
+        self._daily_brush_seconds: int = 0
         # Software brush-head session counter: counts new sessions since the last
         # brush-head reset when the device does not expose a hardware counter via 0302.
         self._brush_head_sw_count: int = 0
@@ -1036,6 +1039,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self._remind_switch = stored.get("remind_switch")
             self._running_switch = stored.get("running_switch")
             self._brush_head_max_days = stored.get("brush_head_max_days")
+            self._daily_brush_date = stored.get("daily_brush_date")
+            self._daily_brush_seconds = stored.get("daily_brush_seconds", 0)
             self._brush_head_sw_count = stored.get("brush_head_sw_count", 0)
             self._active_scheme_pnum = stored.get("active_scheme_pnum")
             if last_session:
@@ -1045,6 +1050,35 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 self._last_session_ts,
             )
         self._store_loaded = True
+
+    def daily_brush_seconds(self, now: datetime.datetime | None = None) -> int:
+        """Total brushing time of today's sessions (0 once the day has changed)."""
+        today = (now or datetime.datetime.now()).date().isoformat()
+        return self._daily_brush_seconds if self._daily_brush_date == today else 0
+
+    def _add_daily_brush_time(
+        self,
+        sessions: list[dict[str, Any]],
+        threshold_ts: int,
+        now: datetime.datetime | None = None,
+    ) -> None:
+        """Add the duration of every new session from today to the daily total.
+
+        APK 4.0.8 MineReportModel: timeLongRatio = sum of the day's timeLong / 240
+        (issue #154). Only sessions newer than *threshold_ts* count, so a session
+        reported again by a later poll is not added twice.
+        """
+        today = (now or datetime.datetime.now()).date().isoformat()
+        if self._daily_brush_date != today:
+            self._daily_brush_date = today
+            self._daily_brush_seconds = 0
+        for s in sessions:
+            ts = s.get(DATA_LAST_BRUSH_TIME, 0)
+            duration = s.get(DATA_LAST_BRUSH_DURATION)
+            if ts <= threshold_ts or not duration:
+                continue
+            if datetime.datetime.fromtimestamp(ts).date().isoformat() == today:
+                self._daily_brush_seconds += int(duration)
 
     async def _save_store(self) -> None:
         """Persist coordinator state to HA storage."""
@@ -1059,6 +1093,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 "remind_switch": self._remind_switch,
                 "running_switch": self._running_switch,
                 "brush_head_max_days": self._brush_head_max_days,
+                "daily_brush_date": self._daily_brush_date,
+                "daily_brush_seconds": self._daily_brush_seconds,
                 "brush_head_sw_count": self._brush_head_sw_count,
                 "active_scheme_pnum": self._active_scheme_pnum,
                 "last_session": last_session,
@@ -1128,6 +1164,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # Count new sessions before _import_new_sessions updates _last_session_ts
         count_threshold = max(self._last_session_ts, self._new_session_baseline_ts)
         new_session_count = sum(1 for s in all_sessions if s.get(DATA_LAST_BRUSH_TIME, 0) > count_threshold)
+        self._add_daily_brush_time(all_sessions, count_threshold)
 
         # Import new sessions into HA long-term statistics
         if all_sessions:

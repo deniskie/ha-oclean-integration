@@ -407,10 +407,11 @@ class OcleanToothAreaSensor(OcleanEntity, SensorEntity):
 
 
 class OcleanDurationRatingSensor(OcleanEntity, SensorEntity):
-    """Sensor showing how well the target brushing duration (240 s) was met.
+    """Today's brushing time against the app's daily target of 240 s.
 
-    State: percentage 0-100 (capped), calculated as round(duration / 240 * 100).
-    Source: APK MineReportModel.java — timeLongRatio = timeLong / 240.0.
+    State: percentage 0-100 (capped), round(today's total / 240 * 100).
+    Source: APK 4.0.8 MineReportModel.java:83-97 — per day, timeLongRatio =
+    sum of all sessions' timeLong / 240 (issue #154). Not a per-session value.
     """
 
     _attr_translation_key = DATA_DURATION_RATIO
@@ -425,16 +426,11 @@ class OcleanDurationRatingSensor(OcleanEntity, SensorEntity):
     def native_value(self) -> int | None:
         if self.coordinator.data is None:
             return None
-        duration = self.coordinator.data.get(DATA_LAST_BRUSH_DURATION)
-        if duration is None:
-            return None
-        return min(100, round(int(duration) / _TARGET_DURATION_S * 100))
+        return min(100, round(self.coordinator.daily_brush_seconds() / _TARGET_DURATION_S * 100))
 
     @property
     def available(self) -> bool:
-        if self.coordinator.data is None:
-            return False
-        return self._session_field_available(self.coordinator.data.get(DATA_LAST_BRUSH_DURATION))
+        return self.coordinator.data is not None
 
 
 class OcleanPressureDetailSensor(OcleanEntity, SensorEntity):

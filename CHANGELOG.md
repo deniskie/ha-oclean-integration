@@ -5,6 +5,10 @@
 ### Fixes
 
 - **Oclean X Pro Digital (OCLEANY3PB): connect sequence now matches the official app (issue #155).** The analysis of the official app shows that for this model it sets the clock only with the regular date/time command (`0201`), never with the timestamp command (`020E`) that v1.5.0 added, and that it confirms the binding (`0213 02`) on every connection. The integration now does exactly the same. With v1.5.1 the Y3PB delivers its sessions again, but they still carried month 0 and were rejected: the brush seems to lose its clock between connections. Whether the binding confirmation fixes that is unconfirmed – please report back if your Y3PB still imports no sessions.
+- **Brush-head counters and reminder switches now come from the brush (issue #154).** The brush sends its settings (`0302`) as a reply split over two notifications. The integration discarded both parts as "too short", so brush-head days and sessions fell back to the software counter, and the zone-reminder and over-pressure switches stayed unknown until set in HA. The reply is now reassembled and read with the same offsets as the official app. It contains no battery level, which also ends the occasional "35 %" battery reading.
+- **Zone coverage matches the app on newer brushes (issue #154).** For brushes the app identifies by their hardware revision (e.g. Oclean X Pro Elite `OCLEANY3X`, X Pro Digital `OCLEANY3PB`), a zone now counts as covered after 9 seconds of brushing time, as in the app. Before, coverage was normalised to the session length and could show 100 % where the app shows 75 %.
+- **Duration Rating is now the daily value from the app.** It shows today's total brushing time against the app's daily target of 240 s (two sessions of 2 minutes = 100 %). Before, it rated only the last session against 240 s.
+- **Oclean X Pro Elite (`OCLEANY3X`):** the gesture code and power array are no longer reported, because this model's records do not contain them. The hardware revision is shown as `HH 000B 0001` instead of raw control characters.
 
 ## [v1.5.1] – 2026-12-02
 
