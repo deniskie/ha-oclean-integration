@@ -27,7 +27,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .ble_utils import is_genuine_cancellation
-from .commands import PROBE_COMMANDS, char_short
+from .commands import PROBE_COMMANDS, char_short, resolve_char
 from .const import (
     AREA_COVERAGE_NORM_THRESHOLD,
     AREA_COVERAGE_Y3PD_THRESHOLD,
@@ -1447,6 +1447,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # Software brush-head counter: fallback when device does not report headUsedTimes
         # via 0302. Incremented per new session; hardware value from 0302 takes priority
         # and keeps the SW counter in sync so switching between HW/SW is seamless.
+        # Area reminder read back from the 0302 record keeps the switch in sync
+        # with the device (it was write-only state before).
+        if "area_remind" in collected:
+            self._area_remind = collected.pop("area_remind")
+
         if DATA_BRUSH_HEAD_USAGE in collected:
             self._brush_head_sw_count = collected[DATA_BRUSH_HEAD_USAGE]
         else:
@@ -2364,7 +2369,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         a late 0302 packet can interleave with the 0307 *B# stream (issue #172).
         """
         commands = self._protocol.query_commands
-        for idx, (char_uuid, cmd) in enumerate(commands):
+        for idx, (default_char, cmd) in enumerate(commands):
+            char_uuid = self._query_char(default_char, cmd)
             if reply_received is not None:
                 reply_received.clear()
             try:
@@ -2400,6 +2406,23 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 "no session notification within %.1f s (device may have no records)",
                 wait,
             )
+
+    def _query_char(self, default_char: str, cmd: bytes) -> str:
+        """Characteristic to send query *cmd* on, preferring what the probe learned.
+
+        Some models answer a query only on the other write characteristic (an
+        OCLEANV1a answers 0303/0202/0302 on fbb85 although Type-1 sends them on
+        fbb89).  When the stored probe saw *cmd* answered, but not on
+        *default_char*, use the characteristic it was answered on.
+        """
+        for result in (self._probe_report or {}).get("results", {}).values():
+            if result.get("payload") != cmd.hex() or not result.get("answered"):
+                continue
+            answered_on = result.get("answered_on") or []
+            if answered_on and char_short(default_char) not in answered_on:
+                with contextlib.suppress(ValueError):
+                    return resolve_char(answered_on[0], default_char)
+        return default_char
 
     async def _paginate_sessions(
         self,

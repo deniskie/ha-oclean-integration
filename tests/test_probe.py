@@ -25,7 +25,9 @@ from custom_components.oclean_ble.commands import (
 from custom_components.oclean_ble.const import (
     CONF_DEVICE_NAME,
     CONF_MAC_ADDRESS,
+    DATA_BATTERY,
     DATA_BRUSH_HEAD_DAYS,
+    DATA_BRUSH_HEAD_USAGE,
     DATA_BRUSH_MODE,
     DATA_LAST_BRUSH_TIME,
     DATA_MODEL_ID,
@@ -437,3 +439,88 @@ def test_probe_never_sends_0202():
 
     assert all(cmd.payload != CMD_CLEAR_RUNNING_DATA for cmd in PROBE_COMMANDS)
     assert COMMANDS_BY_KEY["clear_running_data"].probe is False
+
+
+# ---------------------------------------------------------------------------
+# Fragmented 0302 device-settings response and probe-driven query routing
+# ---------------------------------------------------------------------------
+
+# OCLEANV1a answer to 030201 on fbb85: two notifications, each with a 0302
+# header. Layout from a real capture; the device clock bytes are made up.
+_V1A_0302_A = bytes.fromhex("0302232424000101000300010101010300020000")
+_V1A_0302_B = bytes.fromhex("03021a010f0800000101" + "1000f0005a0000080200")
+_V1A_0303 = bytes.fromhex("030302000024")
+
+
+def _feed(coord, *frames):
+    collected: dict = {}
+    handler, _ = coord._make_notification_handler(collected, [], set(), asyncio.Event())
+    for frame in frames:
+        handler(None, bytearray(frame))
+    return collected
+
+
+class TestDeviceSettingsReassembly:
+    """The V1a 0302 reply is the '#'-framed settings frame of APK w/a.java (issue #154).
+
+    ``0302 23 24``: ``#`` + length 0x24 -> 34 data bytes over two packets. Offsets
+    as in parser.parse_device_settings_frame; the frame carries no battery.
+    """
+
+    def test_record_parsed_from_two_fragments(self):
+        collected = _feed(_v1a_coordinator(), _V1A_0302_A, _V1A_0302_B)
+        assert collected[DATA_BRUSH_MODE] == 3
+        assert collected[DATA_BRUSH_HEAD_DAYS] == 90
+        assert collected[DATA_BRUSH_HEAD_USAGE] == 0
+        assert DATA_BATTERY not in collected
+
+    def test_first_fragment_alone_sets_nothing(self):
+        # The old per-packet parse read the '#' (0x23) as battery 35 %;
+        # the fragment is now held until the frame is complete.
+        assert _feed(_v1a_coordinator(), _V1A_0302_A) == {}
+
+
+_V1A_PROBE = {
+    "tested": True,
+    "results": {
+        "status": {"payload": "0303", "answered": True, "answered_on": ["fbb85"]},
+        "device_info": {"payload": "0202", "answered": True, "answered_on": ["fbb85"]},
+        "device_settings": {"payload": "030201", "answered": True, "answered_on": ["fbb85"]},
+        "running_data_t1": {"payload": "0307", "answered": True, "answered_on": ["fbb89", "fbb85"]},
+    },
+}
+
+
+class TestProbeDrivenRouting:
+    def test_query_char_follows_probe(self):
+        coord = _v1a_coordinator()
+        assert coord._query_char(SEND_BRUSH_CMD_UUID, bytes.fromhex("0303")) == SEND_BRUSH_CMD_UUID
+        coord._probe_report = _V1A_PROBE
+        assert coord._query_char(SEND_BRUSH_CMD_UUID, bytes.fromhex("0303")) == WRITE_CHAR_UUID
+        assert coord._query_char(SEND_BRUSH_CMD_UUID, bytes.fromhex("030201")) == WRITE_CHAR_UUID
+        # answered on the default char too: keep the default
+        assert coord._query_char(SEND_BRUSH_CMD_UUID, bytes.fromhex("0307")) == SEND_BRUSH_CMD_UUID
+        # never answered: keep the default
+        assert coord._query_char(SEND_BRUSH_CMD_UUID, bytes.fromhex("0314")) == SEND_BRUSH_CMD_UUID
+
+    async def test_poll_reads_settings_after_probe(self):
+        def device():
+            return (
+                OcleanDeviceSimulator()
+                .on_command(bytes.fromhex("0303"), _V1A_0303, char=WRITE_CHAR_UUID)
+                .on_command(bytes.fromhex("030201"), _V1A_0302_A, _V1A_0302_B, char=WRITE_CHAR_UUID)
+                .on_command(bytes.fromhex("0307"), _V1A_0307, char=SEND_BRUSH_CMD_UUID)
+                .build_client()
+            )
+
+        coord = _v1a_coordinator()
+        coord._dis_last_read_ts = 9e18  # DIS cached: keep the model from _last_raw
+        # TYPE1 sends 0303/030201 to fbb85 by default since #173, so the settings
+        # are read with and without a probe report.
+        before = await run_poll(coord, device())
+        assert before[DATA_BRUSH_MODE] == 3
+
+        coord._probe_report = _V1A_PROBE
+        after = await run_poll(coord, device())
+        assert after[DATA_BRUSH_MODE] == 3
+        assert coord.area_remind is True
