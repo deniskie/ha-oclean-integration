@@ -3524,3 +3524,56 @@ class TestT1ShortRecordReassembly:
         assert sessions == []
         flush_pending()
         assert len(sessions) == 3
+
+
+# ---------------------------------------------------------------------------
+# OCLEANY3PB additional 020E timestamp calibration (issue #155)
+# ---------------------------------------------------------------------------
+
+
+class TestY3pbTimestampCalibration:
+    async def _written(self, model_id):
+        from custom_components.oclean_ble.protocol import protocol_for_model
+
+        coord = _make_coordinator()
+        coord._last_raw["model_id"] = model_id
+        coord._protocol = protocol_for_model(model_id)
+        client = _make_bleak_client()
+        client.write_gatt_char = AsyncMock()
+        with patch("custom_components.oclean_ble.coordinator.time.time", return_value=1_792_749_697):
+            await coord._calibrate_time(client)
+        return [bytes(c.args[1]) for c in client.write_gatt_char.call_args_list]
+
+    @pytest.mark.asyncio
+    async def test_y3pb_gets_0201_then_020e(self):
+        cmds = await self._written("OCLEANY3PB")
+        assert len(cmds) == 2
+        assert cmds[0][:2] == bytes.fromhex("0201")
+        assert len(cmds[0]) == 10
+        assert cmds[1] == bytes.fromhex("020E") + (1_792_749_697).to_bytes(4, "big")
+
+    @pytest.mark.asyncio
+    async def test_other_type1_models_only_get_0201(self):
+        cmds = await self._written("OCLEANY3M")
+        assert len(cmds) == 1
+        assert cmds[0][:2] == bytes.fromhex("0201")
+
+    @pytest.mark.asyncio
+    async def test_y3pb_second_write_failure_swallowed(self):
+        from custom_components.oclean_ble.protocol import protocol_for_model
+
+        coord = _make_coordinator()
+        coord._last_raw["model_id"] = "OCLEANY3PB"
+        coord._protocol = protocol_for_model("OCLEANY3PB")
+        client = _make_bleak_client()
+        client.write_gatt_char = AsyncMock(side_effect=[None, Exception("not supported")])
+        await coord._calibrate_time(client)
+        assert client.write_gatt_char.await_count == 2
+
+    def test_needs_timestamp_calibration(self):
+        from custom_components.oclean_ble.protocol import needs_timestamp_calibration
+
+        assert needs_timestamp_calibration("OCLEANY3PB")
+        assert not needs_timestamp_calibration("OCLEANY3P")
+        assert not needs_timestamp_calibration(None)
+        assert not needs_timestamp_calibration("")

@@ -272,6 +272,21 @@ def protocol_for_model(model_id: str | None) -> DeviceProtocol:
     return _MODEL_MAP.get(model_id, TYPE1)
 
 
+#: Models that additionally get the ``020E`` + 4-byte BE Unix-timestamp
+#: calibration after the TYPE1 ``0201`` datetime (issue #155). OCLEANY3PB
+#: (X Pro Digital, FW 1.0.2.5) ignores ``0201``: its records keep year=0 /
+#: month=0. The model is newer than both decompiled APKs; the Y3P family's
+#: C3352g handler uses ``020E`` + timestamp in mode 2 (``AbstractC0002b.m25m``),
+#: so that is the most likely format. Unknown commands are ignored by Oclean
+#: firmware, so sending both is safe.
+TIMESTAMP_CALIBRATION_MODELS: frozenset[str] = frozenset({"OCLEANY3PB"})
+
+
+def needs_timestamp_calibration(model_id: str | None) -> bool:
+    """True if *model_id* also needs the 020E timestamp calibration (issue #155)."""
+    return bool(model_id) and model_id in TIMESTAMP_CALIBRATION_MODELS
+
+
 def is_known_model(model_id: str | None) -> bool:
     """True if the model ID is explicitly mapped (not just the TYPE1 fallback).
 
