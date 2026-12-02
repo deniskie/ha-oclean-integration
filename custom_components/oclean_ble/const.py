@@ -134,6 +134,14 @@ BLE_NOTIFICATION_WAIT = 8
 # enrichment notifications (0000 score, 2604 zone pressures).  These are
 # unsolicited pushes the device sends shortly after the 0307 session response.
 BLE_ENRICHMENT_WAIT = 1.5
+# Wait for the reply to one query command before sending the next one.  The APK
+# (g/b.java) blocks on every command until its notification arrives; sending
+# 0303/0302/0307 back to back lets a late 0302 packet interleave with the *B#
+# session stream (issue #172).  A missing reply only costs this timeout.
+BLE_COMMAND_REPLY_WAIT = 1.5
+# Wait for the "OK" ack of a 0206 brush-scheme packet before sending the 020B
+# continuation (APK g/b.java: the next packet is only written after the ack).
+BLE_SCHEME_ACK_WAIT = 3.0
 # Wait before READ fallback poll for devices without CCCD (e.g. OCLEANA1).
 BLE_READ_FALLBACK_DELAY = 1.5
 # Per-page notification timeout used during 0309 session pagination.

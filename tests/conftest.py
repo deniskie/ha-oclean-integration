@@ -490,3 +490,19 @@ def _install_ha_stubs() -> None:
 
 
 _install_ha_stubs()
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _short_reply_waits(monkeypatch):
+    """Keep the per-command reply waits (issue #172) short in tests.
+
+    Most mock clients never answer a query, so the real 1.5 s / 3 s waits would
+    only slow the suite down. Tests that check the waits patch them again.
+    """
+    import custom_components.oclean_ble.coordinator as coord_mod
+
+    monkeypatch.setattr(coord_mod, "BLE_COMMAND_REPLY_WAIT", 0.01)
+    monkeypatch.setattr(coord_mod, "BLE_SCHEME_ACK_WAIT", 0.05)

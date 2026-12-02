@@ -31,6 +31,7 @@ from .const import (
     AREA_COVERAGE_Y3PD_THRESHOLD,
     BATTERY_CHAR_UUID,
     BLE_ACTION_TOTAL_TIMEOUT,
+    BLE_COMMAND_REPLY_WAIT,
     BLE_ENRICHMENT_WAIT,
     BLE_NOTIFICATION_WAIT,
     BLE_NOTIFICATION_WAIT_NO_SUB,
@@ -40,6 +41,7 @@ from .const import (
     BLE_POLL_TOTAL_TIMEOUT,
     BLE_POST_CONNECT_DELAY,
     BLE_READ_FALLBACK_DELAY,
+    BLE_SCHEME_ACK_WAIT,
     BLE_SUBSCRIBE_FIRST_TIMEOUT,
     BLE_SUBSCRIBE_RETRY_TIMEOUT,
     BLE_WRITE_TIMEOUT,
@@ -106,6 +108,7 @@ from .program_utils import validate_program_steps
 from .protocol import (
     UNKNOWN,
     DeviceProtocol,
+    allows_short_records,
     format_hw_revision,
     has_gesture_power,
     is_known_model,
@@ -253,6 +256,20 @@ async def _try_subscribe_no_cccd(
 # Gear-byte encoding table used by m28p() for TYPE1 SetBrushScheme (0206).
 # Gears 1-12 map to specific encoded values; all others (13-41) encode as 0x00.
 _GEAR_ENCODE: dict[int, int] = {1: 5, 2: 6, 3: 7, 4: 8, 5: 17, 6: 18, 7: 19, 8: 20, 9: 21, 10: 22, 11: 23, 12: 24}
+
+
+def _sender_uuid(sender: Any) -> str | None:
+    """Lower-case UUID of a notification sender, or None if unknown.
+
+    bleak passes a ``BleakGATTCharacteristic``; the READ fallbacks pass the
+    characteristic UUID as a string; ``None`` means "unknown source".
+    """
+    if sender is None:
+        return None
+    if isinstance(sender, str):
+        return sender.lower()
+    uuid = getattr(sender, "uuid", None)
+    return str(uuid).lower() if isinstance(uuid, str) else None
 
 
 def _build_scheme_packets(pnum: int, steps: list[tuple[int, int]]) -> list[bytes]:
@@ -887,21 +904,27 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         """Build the 0206 SetBrushScheme packet(s) for *steps* and write them.
 
         Follows APK AbstractC0002b.m28p(); payloads over 20 bytes are split into
-        two GATT writes.  Subscribes to the notify chars first so any ACK is
-        logged, and waits briefly after the write so the device commits the
-        command before the connection drops.
+        two GATT writes.  Subscribes to the notify chars first so the ACKs are
+        seen.  Like the APK (g/b.java), the 020B continuation is only written
+        after the device acknowledged the 0206 packet with "OK"; sent blindly
+        after 50 ms it was sometimes dropped, leaving the new pNum with the
+        old program's remaining steps (issue #172).  A rejected packet raises
+        BleakError; a missing ACK (not observable on every setup) falls back
+        to sending the next packet.
         """
         packets = _build_scheme_packets(pnum, steps)
 
         async def _action(client: BleakClient) -> None:
+            acks: dict[bytes, bytes] = {}
+            ack_event = asyncio.Event()
+
             def _ack_handler(_sender: Any, raw: bytearray) -> None:
                 data = bytes(raw)
-                parsed = parse_notification(data)
-                self._log.debug(
-                    "0206 ACK notification: raw=%s parsed=%s",
-                    data.hex(),
-                    parsed,
-                )
+                self._log.debug("brush scheme ACK notification: raw=%s", data.hex())
+                if data[:2] in (CMD_SET_BRUSH_SCHEME, CMD_SET_BRUSH_SCHEME_CONT):
+                    # APK g/e.java: bytesToAscii(data, len - 2, 2) must equal "OK"
+                    acks[data[:2]] = data[-2:]
+                    ack_event.set()
 
             subscribed: list[str] = []
             for char_uuid in (READ_NOTIFY_CHAR_UUID, RECEIVE_BRUSH_UUID):
@@ -911,9 +934,24 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 except Exception:  # noqa: BLE001
                     pass
             for i, pkt in enumerate(packets):
+                ack_event.clear()
                 await client.write_gatt_char(self._protocol.write_char, pkt, response=True)
-                if i < len(packets) - 1:
-                    await asyncio.sleep(0.05)
+                if i == len(packets) - 1:
+                    break
+                try:
+                    await asyncio.wait_for(ack_event.wait(), timeout=BLE_SCHEME_ACK_WAIT)
+                except asyncio.TimeoutError:
+                    self._log.warning(
+                        "brush scheme: no ACK for packet %d within %.1f s, sending the next packet anyway",
+                        i + 1,
+                        BLE_SCHEME_ACK_WAIT,
+                    )
+                    continue
+                ack = acks.get(pkt[:2])
+                if ack is not None and ack != b"OK":
+                    raise BleakError(
+                        f"brush rejected brush scheme packet {i + 1} (reply {ack.hex()}); scheme not changed"
+                    )
             self._log.info(
                 "brush scheme set to pnum=%d (%s), %d packet(s): %s",
                 pnum,
@@ -1249,9 +1287,14 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         all_sessions: list[dict[str, Any]] = []
         seen_ts: set[int] = set()
         session_received = asyncio.Event()
-        handler, flush_pending = self._make_notification_handler(collected, all_sessions, seen_ts, session_received)
+        reply_received = asyncio.Event()
+        handler, flush_pending = self._make_notification_handler(
+            collected, all_sessions, seen_ts, session_received, reply_received
+        )
 
-        await self._run_ble_queries(client, collected, all_sessions, session_received, handler, flush_pending)
+        await self._run_ble_queries(
+            client, collected, all_sessions, session_received, handler, flush_pending, reply_received
+        )
         # Drop sessions dated in the future BEFORE enrichment is merged into the
         # newest session: a mis-parsed record must never become the "newest"
         # session, or it swallows the score/areas pushes, poisons last_session_ts
@@ -1266,6 +1309,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         all_sessions: list[dict[str, Any]],
         seen_ts: set[int],
         session_received: asyncio.Event,
+        reply_received: asyncio.Event | None = None,
     ) -> tuple[Callable[[Any, bytearray], None], Callable[[], None]]:
         """Return a (handler, flush_pending) pair for BLE notification processing.
 
@@ -1289,6 +1333,15 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         OCLEANY3P with non-zero year_base uses ``parse_t1_c3352g_record`` (bytes 11-19
         are pressureRatio, not areas; area data comes from 021f push notifications).
         OCLEANY3P with year_base=0x00 uses ``parse_y3p_stream_record``.
+
+        Routing (issue #172, APK g/e.java: ``uuid.compareTo(this.B)``): only
+        packets from the characteristic that delivered the *B# header are
+        appended to the stream; a 0302/0303 reply on another characteristic is
+        dispatched normally instead of shifting the records. A new *B# header
+        restarts the reassembly, as ``w/b.e()`` does.
+
+        *reply_received* (optional) is set on every notification so
+        ``_send_query_commands`` can wait for one reply per command.
         """
         _log = self._log  # capture for use in the closure
 
@@ -1299,6 +1352,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             "expected": 0,
             "count": 0,
             "parse_fn": parse_t1_c3385w0_record,
+            "src": None,  # UUID of the characteristic that sent the header
+            "allow_short": True,
         }
 
         # '#'-framed 0302 settings reply (all APK handlers, w/a.java): first packet
@@ -1342,7 +1397,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             _t1["buf"] = bytearray()
             _t1["expected"] = 0
             _t1["parse_fn"] = parse_t1_c3385w0_record
-            records = split_t1_records(buf)
+            records = split_t1_records(buf, allow_short=_t1["allow_short"])
             num_records = len(records)
             # OCLEANY3PD uses the APK Y3PD coverage threshold (10) instead of the
             # default (9); all other TYPE1 models use the default.
@@ -1363,16 +1418,33 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     )
                 )
 
+        def _is_t1_header(data: bytes) -> bool:
+            return len(data) >= 8 and data[:2] == b"\x03\x07" and data[2:5] == _T1_MAGIC
+
         def handler(_sender: Any, raw: bytearray) -> None:
             data = bytes(raw)
+            src = _sender_uuid(_sender)
             _log.debug("notification raw: %s", data.hex())
+            if reply_received is not None:
+                reply_received.set()
 
             # --- Continuation packet for active *B# reassembly ---
-            # While reassembly is active, every incoming packet is treated as
-            # continuation data regardless of its first two bytes. Byte count
-            # is the only reliable discriminator: continuation chunks contain
-            # raw record bytes that can coincidentally match any known prefix.
-            if _t1["in_progress"]:
+            # While reassembly is active, every packet from the stream's
+            # characteristic is treated as continuation data regardless of its
+            # first two bytes: continuation chunks contain raw record bytes that
+            # can coincidentally match any known prefix.  Packets from another
+            # characteristic (e.g. a late 0302 reply on fbb86) are not part of
+            # the stream (issue #172).
+            from_other_char = src is not None and _t1["src"] is not None and src != _t1["src"]
+            if _t1["in_progress"] and not from_other_char and _is_t1_header(data):
+                _log.debug(
+                    "*B# new header during reassembly (%d/%d bytes) – restarting",
+                    len(_t1["buf"]),
+                    _t1["expected"],
+                )
+                _t1["in_progress"] = False
+                _t1["buf"] = bytearray()
+            if _t1["in_progress"] and not from_other_char:
                 _t1["buf"].extend(data)
                 _log.debug(
                     "*B# continuation: +%d bytes (%d/%d)",
@@ -1382,7 +1454,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 )
                 # Short records (issue #154) make the stream shorter than
                 # count × 42, so also finish once all records are present.
-                if len(_t1["buf"]) >= _t1["expected"] or len(split_t1_records(bytes(_t1["buf"]))) >= _t1["count"]:
+                if (
+                    len(_t1["buf"]) >= _t1["expected"]
+                    or len(split_t1_records(bytes(_t1["buf"]), allow_short=_t1["allow_short"])) >= _t1["count"]
+                ):
                     _flush_t1_buffer()
                 return
 
@@ -1416,9 +1491,12 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 if record_count > 0:
                     total_expected = record_count * T1_C3352G_RECORD_SIZE
                     inline = bytearray(payload[5:])  # bytes already in this packet (from record byte 0)
+                    _model_id = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None)
                     _t1["buf"] = inline
                     _t1["expected"] = total_expected
                     _t1["count"] = record_count
+                    _t1["src"] = src
+                    _t1["allow_short"] = allows_short_records(_model_id)
                     _t1["in_progress"] = True
                     if payload[5] == 0x00:
                         _t1["parse_fn"] = parse_y3p_stream_record
@@ -1436,7 +1514,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                         len(inline),
                         _parser_name,
                     )
-                    if len(inline) >= total_expected or len(split_t1_records(bytes(inline))) >= record_count:
+                    if (
+                        len(inline) >= total_expected
+                        or len(split_t1_records(bytes(inline), allow_short=_t1["allow_short"])) >= record_count
+                    ):
                         _flush_t1_buffer()
                     # parse_notification returned {} for this case (deferred branch);
                     # do not call _accept – reassembly handles the data.
@@ -1460,7 +1541,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     "*B# partial flush: %d/%d bytes, flushing %d complete record(s)",
                     len(_t1["buf"]),
                     _t1["expected"],
-                    len(split_t1_records(bytes(_t1["buf"]))),
+                    len(split_t1_records(bytes(_t1["buf"]), allow_short=_t1["allow_short"])),
                 )
                 _flush_t1_buffer()
 
@@ -1474,6 +1555,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         session_received: asyncio.Event,
         handler: Callable[[Any, bytearray], None],
         flush_pending: Callable[[], None],
+        reply_received: asyncio.Event | None = None,
     ) -> None:
         """Execute the full GATT operation sequence for one poll.
 
@@ -1501,7 +1583,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         notify_chars_ok = any(c in subscribed for c in self._protocol.notify_chars)
         self._last_subscribe_ok = notify_chars_ok
         if notify_chars_ok:
-            await self._send_query_commands(client, session_received)
+            await self._send_query_commands(client, session_received, reply_received=reply_received)
         else:
             self._log.debug("no data characteristics subscribed – using shortened wait + polling fallback")
             await self._send_query_commands(client, session_received, notify_wait=BLE_NOTIFICATION_WAIT_NO_SUB)
@@ -1932,7 +2014,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 current_hex = data.hex()
                 self._log.debug("READ fallback attempt %d: %s", attempt + 1, current_hex)
                 if len(data) > 2 and current_hex != last_hex:
-                    handler(None, bytearray(data))
+                    handler(READ_NOTIFY_CHAR_UUID, bytearray(data))
                     last_hex = current_hex
                 elif current_hex == last_hex:
                     self._log.debug("READ fallback: same data as previous read, stopping")
@@ -1982,7 +2064,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                         BLE_POLL_FALLBACK_ATTEMPTS,
                         hex_str,
                     )
-                    handler(None, bytearray(data))
+                    handler(RECEIVE_BRUSH_UUID, bytearray(data))
                 elif len(data) <= 2:
                     self._log.debug(
                         "poll fallback fbb90 [%d/%d]: too short (%d B)",
@@ -2011,7 +2093,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                         BLE_POLL_FALLBACK_ATTEMPTS,
                         hex86,
                     )
-                    handler(None, bytearray(data86))
+                    handler(READ_NOTIFY_CHAR_UUID, bytearray(data86))
             except Exception:  # noqa: BLE001
                 pass  # fbb86 READ failures are expected on some devices
 
@@ -2020,6 +2102,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         client: BleakClient,
         session_received: asyncio.Event,
         notify_wait: float | None = None,
+        reply_received: asyncio.Event | None = None,
     ) -> None:
         """Send query commands for the active device protocol; wait for first session.
 
@@ -2029,8 +2112,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         *notify_wait* overrides the default notification timeout (used when
         subscriptions failed and a polling fallback will follow).
+
+        With *reply_received* (set by the notification handler) each command
+        except the last waits up to BLE_COMMAND_REPLY_WAIT for a reply before
+        the next one is written, as the APK does (g/b.java).  Without the wait
+        a late 0302 packet can interleave with the 0307 *B# stream (issue #172).
         """
-        for char_uuid, cmd in self._protocol.query_commands:
+        commands = self._protocol.query_commands
+        for idx, (char_uuid, cmd) in enumerate(commands):
+            if reply_received is not None:
+                reply_received.clear()
             try:
                 await asyncio.wait_for(
                     client.write_gatt_char(char_uuid, cmd, response=True),
@@ -2044,6 +2135,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     err,
                     type(err).__name__,
                 )
+                continue
+            if reply_received is not None and idx < len(commands) - 1:
+                try:
+                    await asyncio.wait_for(reply_received.wait(), timeout=BLE_COMMAND_REPLY_WAIT)
+                except asyncio.TimeoutError:
+                    self._log.debug(
+                        "no reply to 0x%s within %.1f s, sending next command",
+                        cmd.hex(),
+                        BLE_COMMAND_REPLY_WAIT,
+                    )
 
         wait = notify_wait if notify_wait is not None else float(BLE_NOTIFICATION_WAIT)
         # Wait for first session notification (or timeout if device has no records)

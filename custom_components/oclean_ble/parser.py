@@ -259,7 +259,7 @@ def _short_record_len(chunk: bytes) -> int | None:
     return end
 
 
-def split_t1_records(buf: bytes) -> list[bytes]:
+def split_t1_records(buf: bytes, allow_short: bool = True) -> list[bytes]:
     """Split a reassembled *B# buffer into 42-byte records.
 
     Records are normally 42 bytes, but short records (24 bytes, no gesture /
@@ -268,12 +268,17 @@ def split_t1_records(buf: bytes) -> list[bytes]:
     padding and right-padded with 0xFF to 42 bytes so the record parsers see
     their usual layout (score 0xFF = absent, gesture bytes 0xFF = absent).
     A trailing fragment that is neither a full nor a short record is dropped.
+
+    *allow_short* = False slices fixed 42-byte records only. The short-record
+    heuristic comes from OCLEANY3X (handler g/i, issue #154); the Y3P/Y3PD
+    handler (g/e, ``w/b.e()``) always reads ``count × 42`` bytes, so a full
+    record whose gesture bytes are 0xFF must not be cut there (issue #172).
     """
     records: list[bytes] = []
     pos = 0
     while pos < len(buf):
         chunk = buf[pos : pos + T1_C3352G_RECORD_SIZE]
-        short_len = _short_record_len(chunk)
+        short_len = _short_record_len(chunk) if allow_short else None
         if short_len is not None:
             records.append(chunk[:short_len] + b"\xff" * (T1_C3352G_RECORD_SIZE - short_len))
             pos += short_len
