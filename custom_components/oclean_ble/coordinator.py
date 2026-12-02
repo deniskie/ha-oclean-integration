@@ -54,6 +54,7 @@ from .const import (
     CMD_CALIBRATE_TIME_T1_PREFIX,
     CMD_CLEAR_BRUSH_HEAD,
     CMD_OVER_PRESSURE,
+    CMD_QUERY_DEVICE_SETTINGS,
     CMD_QUERY_RUNNING_DATA_NEXT,
     CMD_SET_BINDING_SUCCESS,
     CMD_SET_BRUSH_SCHEME,
@@ -116,6 +117,7 @@ from .protocol import (
     has_gesture_power,
     is_known_model,
     needs_binding_confirmation,
+    needs_clock_probe,
     protocol_for_model,
     uses_raw_area_seconds,
 )
@@ -1591,9 +1593,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
           7. Enrichment wait if sessions were received
           8. Battery read (skipped if notification already delivered the value)
         """
+        # Diagnostic (issue #155): read the clock before calibrating it, so the log
+        # shows whether the brush kept the time set by the previous poll.
+        clock_probe = needs_clock_probe(self._last_raw.get(DATA_MODEL_ID))
+        if clock_probe:
+            subscribed = await self._subscribe_notifications(client, handler)
+            await self._probe_device_clock(client, reply_received)
         await self._calibrate_time(client)
         await self._read_device_info_service(client, collected)
-        subscribed = await self._subscribe_notifications(client, handler)
+        if not clock_probe:
+            subscribed = await self._subscribe_notifications(client, handler)
         await self._subscribe_battery_notifications(client, collected)
 
         # Determine if notification subscriptions for data characteristics failed.
@@ -1859,6 +1868,34 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         if entry is not None and callable(by_identifier):
             return by_identifier(identifier, entry.entry_id)
         return device_registry.async_get_device(identifiers={identifier})
+
+    async def _probe_device_clock(self, client: BleakClient, reply_received: asyncio.Event | None) -> None:
+        """Send 0302 before 0201 and wait for the reply (issue #155, diagnostic).
+
+        The parser logs the device clock from the reply ("0302 device clock").
+        Compared with the host time logged here, it shows whether the brush kept
+        the time from the previous poll's calibration.
+        """
+        self._log.debug(
+            "clock probe (#155): reading device clock before calibration, host time %s",
+            datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z"),
+        )
+        if reply_received is not None:
+            reply_received.clear()
+        try:
+            await asyncio.wait_for(
+                client.write_gatt_char(WRITE_CHAR_UUID, CMD_QUERY_DEVICE_SETTINGS, response=True),
+                timeout=BLE_WRITE_TIMEOUT,
+            )
+        except Exception as err:  # noqa: BLE001
+            self._log.debug("clock probe: 0302 not sent: %s (%s)", err, type(err).__name__)
+            return
+        if reply_received is not None:
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(reply_received.wait(), timeout=BLE_COMMAND_REPLY_WAIT)
+        # The reply spans two packets; give the second one time to arrive.
+        await asyncio.sleep(BLE_COMMAND_REPLY_WAIT)
+        self._log.debug("clock probe done, calibrating now")
 
     async def _calibrate_time(self, client: BleakClient) -> None:
         """Send time-calibration command appropriate for the active protocol.

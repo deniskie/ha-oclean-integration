@@ -196,3 +196,20 @@ async def test_poll_sends_only_known_commands(model):
     b.brush(duration=120)
     await run_fake_poll(make_known_coordinator(model), b)
     assert [w.data.hex() for w in b.command_log if w.outcome == "unknown"] == []
+
+
+async def test_y3pb_reads_clock_before_calibration(caplog):  # issue #155 diagnostic
+    b = fake("OCLEANY3PB")
+    caplog.set_level("DEBUG")
+    await run_fake_poll(make_known_coordinator("OCLEANY3PB"), b)
+    sent = [w.data.hex() for w in b.command_log]
+    assert sent.index("030201") < next(i for i, c in enumerate(sent) if c.startswith("0201"))
+    assert "clock probe (#155)" in caplog.text
+    assert "0302 device clock" in caplog.text
+
+
+@pytest.mark.parametrize("model", [m for m in KNOWN if m != "OCLEANY3PB"])
+async def test_other_models_calibrate_first(model):
+    b = fake(model)
+    await run_fake_poll(make_known_coordinator(model), b)
+    assert b.command_log[0].data[:2] in (b"\x02\x01", b"\x02\x0e")
