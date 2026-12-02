@@ -96,6 +96,7 @@ from .const import (
 from .models import OcleanDeviceData
 from .parser import (
     T1_C3352G_RECORD_SIZE,
+    parse_a1_record,
     parse_battery,
     parse_device_settings_frame,
     parse_notification,
@@ -106,10 +107,12 @@ from .parser import (
 )
 from .program_utils import validate_program_steps
 from .protocol import (
+    A1_RECORD_MODELS,
     UNKNOWN,
     DeviceProtocol,
     allows_short_records,
     format_hw_revision,
+    has_device_brush_head,
     has_gesture_power,
     is_known_model,
     needs_binding_confirmation,
@@ -713,7 +716,18 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         Called by the "Reset Brush Head" button entity.
         Raises BleakError if the device cannot be reached, HomeAssistantError if
         the brush rejects the reset or does not answer.
+
+        The Air 1 family keeps no brush-head counter on the brush and has no
+        020F (``has_device_brush_head``); there only the integration's software
+        counter is reset, without connecting.
         """
+        model_id = self.data.model_id if self.data else self._last_raw.get(DATA_MODEL_ID)
+        if not has_device_brush_head(model_id):
+            self._log.info(
+                "brush head reset: %s has no brush-head counter on the brush, resetting HA counter", model_id
+            )
+            await self._reset_brush_head_counter()
+            return
 
         async def _action(client: BleakClient) -> None:
             ack: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
@@ -750,7 +764,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self._log.info("brush head reset confirmed by the brush")
 
         await self._run_ble_action("reset brush head", _action)
+        await self._reset_brush_head_counter()
 
+    async def _reset_brush_head_counter(self) -> None:
+        """Reset the software brush-head counter and publish it."""
         self._brush_head_sw_count = 0
         await self._save_store()
         if self.data is not None:
@@ -1498,7 +1515,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     _t1["src"] = src
                     _t1["allow_short"] = allows_short_records(_model_id)
                     _t1["in_progress"] = True
-                    if payload[5] == 0x00:
+                    if _model_id in A1_RECORD_MODELS:
+                        # Air 1 family: own record layout (APK g/f mode 1, issue #162)
+                        _t1["parse_fn"] = parse_a1_record
+                        _parser_name = "A1"
+                    elif payload[5] == 0x00:
                         _t1["parse_fn"] = parse_y3p_stream_record
                         _parser_name = "Y3P-stream"
                     elif (collected.get(DATA_MODEL_ID) or "").startswith("OCLEANY3P"):

@@ -117,25 +117,30 @@ TYPE_Z1 = DeviceProtocol(
     brush_head_max_little_endian=True,
 )
 
-#: Legacy – Oclean Air 1 / OCLEANA1
-#: fbb86 has no CCCD descriptor; _subscribe_notifications falls back to
-#: _try_subscribe_no_cccd() which injects a fake CCCD so BlueZ's StartNotify
-#: can be reached.  If that also fails, the coordinator uses direct READ fallback.
-#:
-#: APK C3385w0_fallback (mode=0, S0 case=0) confirms that OCLEANA1 sends
-#: session queries via 0307 on fbb89, same as TYPE1.  Responses arrive on
-#: fbb86 as readable characteristic values (no notification push).
-#: 030201 provides a reliable battery value (byte 0 of the 34-byte response).
+#: Legacy – Oclean Air 1 / OCLEANA1, A1a-A1d
+#: APK 4.0.8 handler g/f mode 1 (i/a.java cases 6-10, g/f.java):
+#: - subscribes to 2A19, fbb86 **and fbb90** (g/f.java:79-83); 0303/0302 replies
+#:   arrive on fbb86, the 0307 *B# session stream on fbb90 (issue #162),
+#: - never reads a characteristic – everything is a notification,
+#: - time calibration is 0201 + datetime (g/f.java:259-273), no 020E,
+#: - 0307 goes to fbb89, everything else to fbb85, no pagination.
+#: fbb86/fbb90 have no CCCD on this brush; _subscribe_notifications then tries
+#: the no-CCCD path, and the coordinator falls back to READ / fbb90 polling.
+#: Records use their own layout (no score, 12 zones): parser.parse_a1_record.
 LEGACY = DeviceProtocol(
     name="Legacy",
-    notify_chars=(READ_NOTIFY_CHAR_UUID,),
+    notify_chars=(READ_NOTIFY_CHAR_UUID, RECEIVE_BRUSH_UUID),
     query_commands=(
         (WRITE_CHAR_UUID, CMD_QUERY_STATUS),  # 0303 – state + battery (byte 3)
         (WRITE_CHAR_UUID, CMD_QUERY_DEVICE_SETTINGS),  # 0302 – brush-head counter
         (SEND_BRUSH_CMD_UUID, CMD_QUERY_RUNNING_DATA_T1),  # 0307 via fbb89 – session data
     ),
     supports_pagination=False,
+    uses_t1_calibration=True,
 )
+
+#: Models whose *B# records use the Air 1 layout (APK g/f mode 1).
+A1_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANA1", "OCLEANA1a", "OCLEANA1b", "OCLEANA1c", "OCLEANA1d"})
 
 #: Unknown – fallback for unrecognised or absent model IDs.
 #: Subscribes to all known characteristics and sends all known commands so
@@ -331,9 +336,10 @@ def has_gesture_power(hw_revision: str | None) -> bool:
     return hh_device_code(hw_revision) not in NO_GESTURE_POWER_CODES
 
 
-#: Models handled by APK g/e mode 0 (i/a.java switch cases 26/27). Its stream
-#: parser (w/b.e()) always reads ``count × 42`` bytes: no short records.
-FIXED_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANY3P", "OCLEANY3PD"})
+#: Models handled by APK g/e mode 0 (i/a.java switch cases 26/27) and g/f
+#: mode 1 (Air 1 family). Their stream parser (w/b.e()) always reads
+#: ``count × 42`` bytes: no short records.
+FIXED_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANY3P", "OCLEANY3PD"}) | A1_RECORD_MODELS
 
 
 def allows_short_records(model_id: str | None) -> bool:
@@ -366,4 +372,16 @@ NO_BRUSH_HEAD_MAX_MODELS: frozenset[str] = frozenset(
 
 def supports_brush_head_max(model_id: str | None) -> bool:
     """True unless the model is known to lack the 0217 command (unknown models keep it)."""
+    return model_id not in NO_BRUSH_HEAD_MAX_MODELS
+
+
+def has_device_brush_head(model_id: str | None) -> bool:
+    """False if the brush keeps no brush-head counter of its own (Air 1 family).
+
+    The app profile of A1-A1F has ``hasHead = false`` (fc/a.java). The app then
+    reads and resets the brush-head counter through the cloud
+    (BrushHeaderActivity.java:58-62, 96-104) and never sends ``020F``: its
+    handlers g/f mode 1 and g/e mode 1 fall back to g/d.F0(), which sends
+    nothing. Unknown models keep the device counter.
+    """
     return model_id not in NO_BRUSH_HEAD_MAX_MODELS

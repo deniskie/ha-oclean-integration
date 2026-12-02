@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+
+- **Oclean Air 1 family (`OCLEANA1`, `OCLEANA1a`–`OCLEANA1d`): session history is now requested the way the official app does it (issue #162).** The app receives the sessions of these brushes as notifications on the session characteristic (`fbb90`), the same channel the Oclean X family uses, and sets the clock with the regular date/time command (`0201`). The integration only listened on the status characteristic and sent the timestamp command (`020E`). It now subscribes to both characteristics, uses `0201`, and parses the Air 1 record layout. Like the official app, it reports no score and no tooth zones for these brushes: the app has no zone diagram for the Air 1 family. Because these brushes have no notification descriptor on the session characteristic, it is not yet confirmed that the sessions arrive; the debug log now shows the raw records if they do.
+- **Air 1 family: "Reset Brush Head" no longer fails.** These brushes keep no brush-head counter of their own; the official app tracks it in its cloud and has no reset command for them. The integration sent the reset command anyway and, since v1.5.3, waited for a confirmation that never comes. For the Air 1 family the button now only resets the integration's own counter, without connecting to the brush.
+
 ## [v1.5.4] – 2026-12-02
 
 ### Fixes
