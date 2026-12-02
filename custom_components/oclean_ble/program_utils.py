@@ -10,9 +10,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-# Custom programmes live at pnum >= 120 so they never collide with a model preset
-# (OCLEANY3M 0/72-90, OCLEANY3 +90, OCLEANY5 91-104).
-MIN_CUSTOM_PNUM = 120
+# The app treats pNum < 230 as a preset and >= 230 as a DIY programme (APK 4.0.8
+# og/a.java:110), so new custom programmes are allocated from 230. Versions before
+# 1.5.3 allocated from 120; such programmes stay usable and editable.
+APP_DIY_MIN_PNUM = 230
+LEGACY_MIN_CUSTOM_PNUM = 120
 MAX_CUSTOM_PNUM = 255  # protocol pnum is a single byte
 
 # The BLE write accepts up to 9 steps (10 -> 22-byte 2nd packet > ATT-MTU-23
@@ -27,16 +29,16 @@ MAX_DURATION = 255
 
 
 def next_free_pnum(existing: Iterable[int]) -> int:
-    """Return the lowest free custom pnum >= MIN_CUSTOM_PNUM.
+    """Return the lowest free custom pnum >= APP_DIY_MIN_PNUM.
 
     *existing* may contain ints or numeric strings (JSON store keys). Raises
-    ValueError when the whole custom range (120-255) is occupied.
+    ValueError when the whole app DIY range (230-255) is occupied.
     """
     used = {int(p) for p in existing}
-    for pnum in range(MIN_CUSTOM_PNUM, MAX_CUSTOM_PNUM + 1):
+    for pnum in range(APP_DIY_MIN_PNUM, MAX_CUSTOM_PNUM + 1):
         if pnum not in used:
             return pnum
-    raise ValueError("no free custom programme slot (120-255 all in use)")
+    raise ValueError(f"no free custom programme slot ({APP_DIY_MIN_PNUM}-{MAX_CUSTOM_PNUM} all in use)")
 
 
 def validate_program_steps(steps: list[tuple[int, int]]) -> None:

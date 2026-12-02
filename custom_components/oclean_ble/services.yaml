@@ -69,8 +69,9 @@ save_custom_program:
     pnum:
       name: Programme number
       description: >
-        Optional. Leave empty (or 0) to allocate a new slot (>= 120). Pass an
-        existing custom pnum (>= 120) to overwrite it in place.
+        Optional. Leave empty (or 0) to allocate a new slot (>= 230, the
+        official app's range for custom programmes). Pass an existing custom
+        pnum to overwrite it in place.
       required: false
       selector:
         number:

@@ -3,34 +3,34 @@
 import pytest
 
 from custom_components.oclean_ble.program_utils import (
+    APP_DIY_MIN_PNUM,
     MAX_CUSTOM_PNUM,
     MAX_CUSTOM_STEPS,
-    MIN_CUSTOM_PNUM,
     next_free_pnum,
     validate_program_steps,
 )
 
 
 def test_next_free_pnum_empty_returns_min():
-    assert next_free_pnum([]) == MIN_CUSTOM_PNUM
+    assert next_free_pnum([]) == APP_DIY_MIN_PNUM
 
 
 def test_next_free_pnum_skips_used():
-    assert next_free_pnum([120, 121, 123]) == 122
+    assert next_free_pnum([230, 231, 233]) == 232
 
 
 def test_next_free_pnum_ignores_preset_range():
     # presets (0, 72-104) never occupy the custom range
-    assert next_free_pnum([0, 72, 90, 104]) == MIN_CUSTOM_PNUM
+    assert next_free_pnum([0, 72, 90, 104]) == APP_DIY_MIN_PNUM
 
 
 def test_next_free_pnum_accepts_str_keys():
     # store keys are strings (JSON); allocation must coerce
-    assert next_free_pnum(["120", "121"]) == 122
+    assert next_free_pnum(["230", "231"]) == 232
 
 
 def test_next_free_pnum_exhausted_raises():
-    full = list(range(MIN_CUSTOM_PNUM, MAX_CUSTOM_PNUM + 1))
+    full = list(range(APP_DIY_MIN_PNUM, MAX_CUSTOM_PNUM + 1))
     with pytest.raises(ValueError, match="no free custom programme slot"):
         next_free_pnum(full)
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## [v1.5.3] – unreleased
+
+### Changes
+
+- **Removed the "Brushing Reminder" and "Auto Power-Off Timer" switches.** The official app (4.0.8) sends these commands (`0239`/`0240`) only to one model this integration does not support, and never reads them back. On every supported brush the switches did nothing. Their entities are removed automatically.
+- **Brush head reset is confirmed by the brush.** Like the app, the integration now waits for the brush's `OK` reply to the reset and only then resets its own counter. If the brush rejects the reset or does not answer, the button reports an error instead of silently resetting the counter in HA.
+- **New custom programmes use numbers 230–255.** The app treats programme numbers below 230 as presets and 230 and up as custom programmes. Existing programmes (120–229) keep working and can still be edited.
+
+### Fixes
+
+- **Oclean Z1 (OCLEANY5): brush head lifetime was written in the wrong byte order.** The app sends this value little-endian to the Z1 and big-endian to all other models; the integration used big-endian everywhere.
+- **Brush Head Lifetime shows the value stored on the brush** when the settings reply reports one in the entity's 30–365 day range, and is unavailable on the Air 1 family, whose app has no such setting.
+- **README:** Oclean X Pro (OCLEANY3) and X Pro Elite (OCLEANY3P) are marked as tested; existing logs confirm score, tooth zones, time and duration.
+
 ## [v1.5.2] – 2026-12-02
 
 ### Fixes

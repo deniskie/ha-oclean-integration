@@ -253,6 +253,11 @@ def _install_ha_stubs() -> None:
 
     dr.DeviceInfo = DeviceInfo
 
+    # ---- homeassistant.helpers.entity_registry ----
+    ent_reg = _stub("homeassistant.helpers.entity_registry")
+    ent_reg.async_get = lambda hass: MagicMock()
+    sys.modules["homeassistant.helpers"].entity_registry = ent_reg
+
     # ---- homeassistant.helpers.entity ----
     he = _stub("homeassistant.helpers.entity")
     from enum import StrEnum as _StrEnum

@@ -80,6 +80,7 @@ class FakeOcleanBrush:
         self.command_log: list[LoggedWrite] = []
         self._now = now
         self._stale = bytes(PACKET_SIZE)
+        self.head_reset_reply: bytes | None = _OK  # None: the brush does not answer 020F
 
     # -- user actions -------------------------------------------------------
 
@@ -144,6 +145,7 @@ class FakeOcleanBrush:
             (b"\x02\x01", WRITE_CHAR_UUID, self._on_0201),
             (b"\x02\x0e", WRITE_CHAR_UUID, self._on_020e),
             (b"\x02\x02", WRITE_CHAR_UUID, self._on_0202),
+            (b"\x02\x0f", WRITE_CHAR_UUID, self._on_020f),
         ]
         for prefix, char, handler in table:
             if data.startswith(prefix):
@@ -177,6 +179,11 @@ class FakeOcleanBrush:
             self._stale = bytes(_HEADER_DATA_OFFSET) + last[: PACKET_SIZE - _HEADER_DATA_OFFSET]
         self.sessions.clear()
         return "handled", [self._ack(data[:2])]
+
+    def _on_020f(self, data: bytes) -> tuple[Outcome, list[Reply]]:
+        if self.head_reset_reply is None:
+            return "handled", []
+        return "handled", [(READ_NOTIFY_CHAR_UUID, data[:2] + self.head_reset_reply)]
 
     def _on_setting(self, data: bytes) -> tuple[Outcome, list[Reply]]:
         return "handled", [self._ack(data[:2])]

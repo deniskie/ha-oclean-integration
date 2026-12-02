@@ -8,9 +8,16 @@ from homeassistant.const import EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import CONF_DEVICE_NAME, CONF_MAC_ADDRESS, DOMAIN
+from .const import (
+    BRUSH_HEAD_MAX_DAYS_MAX,
+    BRUSH_HEAD_MAX_DAYS_MIN,
+    CONF_DEVICE_NAME,
+    CONF_MAC_ADDRESS,
+    DOMAIN,
+)
 from .coordinator import OcleanCoordinator
 from .entity import OcleanEntity
+from .protocol import supports_brush_head_max
 
 # The toothbrush accepts only ONE GATT connection at a time; serialise entity
 # actions so two concurrent writes cannot race for the single BLE slot.
@@ -21,8 +28,8 @@ NUMBER_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
         key="brush_head_max_days",
         name="Brush Head Lifetime",
         icon="mdi:toothbrush",
-        native_min_value=30,
-        native_max_value=365,
+        native_min_value=BRUSH_HEAD_MAX_DAYS_MIN,
+        native_max_value=BRUSH_HEAD_MAX_DAYS_MAX,
         native_step=1,
         native_unit_of_measurement=UnitOfTime.DAYS,
         mode=NumberMode.BOX,
@@ -61,6 +68,13 @@ class OcleanNumber(OcleanEntity, NumberEntity):
     ) -> None:
         super().__init__(coordinator, mac, device_name, description.key)
         self.entity_description = description
+
+    @property
+    def available(self) -> bool:
+        """Unavailable on models without a 0217 command (Air 1 family)."""
+        if not super().available:
+            return False
+        return supports_brush_head_max(self.coordinator.data.model_id)
 
     @property
     def native_value(self) -> int | None:

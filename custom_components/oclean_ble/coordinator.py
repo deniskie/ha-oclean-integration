@@ -20,6 +20,7 @@ from bleak.backends.device import BLEDevice
 from bleak_retry_connector import establish_connection
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -42,6 +43,9 @@ from .const import (
     BLE_SUBSCRIBE_FIRST_TIMEOUT,
     BLE_SUBSCRIBE_RETRY_TIMEOUT,
     BLE_WRITE_TIMEOUT,
+    BRUSH_HEAD_MAX_DAYS_MAX,
+    BRUSH_HEAD_MAX_DAYS_MIN,
+    BRUSH_HEAD_RESET_ACK_TIMEOUT,
     CMD_AREA_REMIND,
     CMD_BRUSH_HEAD_MAX_DAYS,
     CMD_CALIBRATE_TIME_PREFIX,
@@ -49,13 +53,12 @@ from .const import (
     CMD_CLEAR_BRUSH_HEAD,
     CMD_OVER_PRESSURE,
     CMD_QUERY_RUNNING_DATA_NEXT,
-    CMD_REMIND_SWITCH,
-    CMD_RUNNING_SWITCH,
     CMD_SET_BINDING_SUCCESS,
     CMD_SET_BRUSH_SCHEME,
     CMD_SET_BRUSH_SCHEME_CONT,
     DATA_AREA_REMIND,
     DATA_BATTERY,
+    DATA_BRUSH_HEAD_MAX_DAYS,
     DATA_BRUSH_HEAD_USAGE,
     DATA_HW_REVISION,
     DATA_LAST_BRUSH_AREAS,
@@ -526,8 +529,6 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # User-controlled device settings (write-only; state persisted locally).
         self._area_remind: bool | None = None
         self._over_pressure: bool | None = None
-        self._remind_switch: bool | None = None
-        self._running_switch: bool | None = None
         self._brush_head_max_days: int | None = None
         # Today's total brushing time for the Duration Rating (APK daily timeLongRatio).
         self._daily_brush_date: str | None = None
@@ -686,23 +687,25 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 await client.disconnect()
 
     async def async_reset_brush_head(self) -> None:
-        """Connect to the device and send CMD_CLEAR_BRUSH_HEAD (020F).
+        """Connect to the device, send CMD_CLEAR_BRUSH_HEAD (020F) and await its ACK.
 
-        Subscribes to response characteristics before sending the command so
-        any ACK notification is captured and logged for protocol research.
+        Like the app (APK 4.0.8 g/b.java:71-96) the reset only counts once the
+        brush answers ``020F`` + ``"OK"``; the local counter is reset only then.
+        When no notify characteristic can be subscribed (Air 1 without CCCD) the
+        reply cannot be seen, so the reset is accepted unverified with a warning.
         Called by the "Reset Brush Head" button entity.
-        Raises BleakError if the device cannot be reached.
+        Raises BleakError if the device cannot be reached, HomeAssistantError if
+        the brush rejects the reset or does not answer.
         """
 
         async def _action(client: BleakClient) -> None:
+            ack: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
+
             def _ack_handler(_sender: Any, raw: bytearray) -> None:
                 data = bytes(raw)
-                parsed = parse_notification(data)
-                self._log.info(
-                    "020F ACK notification: raw=%s parsed=%s",
-                    data.hex(),
-                    parsed,
-                )
+                self._log.debug("reset brush head notification: %s", data.hex())
+                if data.startswith(CMD_CLEAR_BRUSH_HEAD) and not ack.done():
+                    ack.set_result(data[len(CMD_CLEAR_BRUSH_HEAD) :])
 
             subscribed_ack: list[str] = []
             for char_uuid in (READ_NOTIFY_CHAR_UUID, RECEIVE_BRUSH_UUID):
@@ -712,13 +715,22 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 except Exception:  # noqa: BLE001
                     pass
 
-            await client.write_gatt_char(self._protocol.write_char, CMD_CLEAR_BRUSH_HEAD, response=True)
-            self._log.info("brush head counter reset sent")
-            await asyncio.sleep(2.0)
-
-            for char_uuid in subscribed_ack:
-                with contextlib.suppress(Exception):
-                    await client.stop_notify(char_uuid)
+            try:
+                await client.write_gatt_char(self._protocol.write_char, CMD_CLEAR_BRUSH_HEAD, response=True)
+                if not subscribed_ack:
+                    self._log.warning("brush head reset sent, but no notify channel to confirm it")
+                    return
+                try:
+                    reply = await asyncio.wait_for(ack, BRUSH_HEAD_RESET_ACK_TIMEOUT)
+                except TimeoutError as err:
+                    raise HomeAssistantError("The brush did not confirm the brush head reset") from err
+            finally:
+                for char_uuid in subscribed_ack:
+                    with contextlib.suppress(Exception):
+                        await client.stop_notify(char_uuid)
+            if reply[-2:] != b"OK":
+                raise HomeAssistantError(f"The brush rejected the brush head reset (reply {reply.hex()})")
+            self._log.info("brush head reset confirmed by the brush")
 
         await self._run_ble_action("reset brush head", _action)
 
@@ -726,6 +738,30 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         await self._save_store()
         if self.data is not None:
             self.async_set_updated_data(dataclasses.replace(self.data, brush_head_usage=0))
+
+    def _apply_settings_readback(self, collected: dict[str, Any]) -> None:
+        """Take write-entity states reported by the brush's 0302 settings frame.
+
+        Area reminder and over-pressure come from data bytes 22/23 (issue #154).
+        headMaxTimeLong (bytes 25-26) is the value 0217 writes; its unit is not
+        stated in the APK, so it is only taken when it fits the number entity's
+        day range – anything else is logged and ignored.
+        """
+        if DATA_AREA_REMIND in collected:
+            self._area_remind = collected.pop(DATA_AREA_REMIND)
+        if DATA_OVER_PRESSURE in collected:
+            self._over_pressure = collected.pop(DATA_OVER_PRESSURE)
+        if DATA_BRUSH_HEAD_MAX_DAYS in collected:
+            raw = collected.pop(DATA_BRUSH_HEAD_MAX_DAYS)
+            if BRUSH_HEAD_MAX_DAYS_MIN <= raw <= BRUSH_HEAD_MAX_DAYS_MAX:
+                self._brush_head_max_days = raw
+            else:
+                self._log.debug(
+                    "0302 headMaxTimeLong=%d outside %d-%d, ignored",
+                    raw,
+                    BRUSH_HEAD_MAX_DAYS_MIN,
+                    BRUSH_HEAD_MAX_DAYS_MAX,
+                )
 
     async def async_sync_time(self) -> None:
         """Connect to the device and sync the current time (see _calibrate_time).
@@ -758,16 +794,6 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
     def over_pressure(self) -> bool | None:
         """Return the last-written over-pressure alert state, or None if never set."""
         return self._over_pressure
-
-    @property
-    def remind_switch(self) -> bool | None:
-        """Return the last-written remind-switch state, or None if never set."""
-        return self._remind_switch
-
-    @property
-    def running_switch(self) -> bool | None:
-        """Return the last-written running-switch state, or None if never set."""
-        return self._running_switch
 
     @property
     def brush_head_max_days(self) -> int | None:
@@ -806,45 +832,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         self._over_pressure = enabled
         await self._save_store()
 
-    async def async_set_remind_switch(self, enabled: bool) -> None:
-        """Connect and write CMD_REMIND_SWITCH (0239) to the device.
-
-        Called by the Brushing Reminder switch entity.  State is persisted so
-        the switch shows the correct value after HA restarts.
-        """
-        cmd = CMD_REMIND_SWITCH + bytes([0x01 if enabled else 0x00])
-
-        async def _action(client: BleakClient) -> None:
-            await self._write_standalone(client, cmd)
-            self._log.info("remind switch set to %s", enabled)
-
-        await self._run_ble_action("remind switch write", _action)
-        self._remind_switch = enabled
-        await self._save_store()
-
-    async def async_set_running_switch(self, enabled: bool) -> None:
-        """Connect and write CMD_RUNNING_SWITCH (0240) to the device.
-
-        Called by the Auto Power-Off Timer switch entity.  State is persisted so
-        the switch shows the correct value after HA restarts.
-        """
-        cmd = CMD_RUNNING_SWITCH + bytes([0x01 if enabled else 0x00])
-
-        async def _action(client: BleakClient) -> None:
-            await self._write_standalone(client, cmd)
-            self._log.info("running switch set to %s", enabled)
-
-        await self._run_ble_action("running switch write", _action)
-        self._running_switch = enabled
-        await self._save_store()
-
     async def async_set_brush_head_max_days(self, days: int) -> None:
         """Connect and write CMD_BRUSH_HEAD_MAX_DAYS (0217) to the device.
 
         Called by the Brush Head Max Lifetime number entity.  State is persisted
         so the number shows the correct value after HA restarts.
         """
-        cmd = CMD_BRUSH_HEAD_MAX_DAYS + days.to_bytes(2, "big")
+        if self._protocol.brush_head_max_little_endian:
+            cmd = CMD_BRUSH_HEAD_MAX_DAYS + days.to_bytes(2, "little")
+        else:
+            cmd = CMD_BRUSH_HEAD_MAX_DAYS + days.to_bytes(2, "big")
 
         async def _action(client: BleakClient) -> None:
             await self._write_standalone(client, cmd)
@@ -1036,8 +1033,6 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 self._new_session_baseline_ts = fallback or int(time.time())
             self._area_remind = stored.get("area_remind")
             self._over_pressure = stored.get("over_pressure")
-            self._remind_switch = stored.get("remind_switch")
-            self._running_switch = stored.get("running_switch")
             self._brush_head_max_days = stored.get("brush_head_max_days")
             self._daily_brush_date = stored.get("daily_brush_date")
             self._daily_brush_seconds = stored.get("daily_brush_seconds", 0)
@@ -1090,8 +1085,6 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 "last_session_ts": self._last_session_ts,
                 "area_remind": self._area_remind,
                 "over_pressure": self._over_pressure,
-                "remind_switch": self._remind_switch,
-                "running_switch": self._running_switch,
                 "brush_head_max_days": self._brush_head_max_days,
                 "daily_brush_date": self._daily_brush_date,
                 "daily_brush_seconds": self._daily_brush_seconds,
@@ -1198,11 +1191,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 )
             collected[DATA_BRUSH_HEAD_USAGE] = self._brush_head_sw_count
 
-        # Switch states reported by the brush's 0302 settings frame (issue #154).
-        if DATA_AREA_REMIND in collected:
-            self._area_remind = collected.pop(DATA_AREA_REMIND)
-        if DATA_OVER_PRESSURE in collected:
-            self._over_pressure = collected.pop(DATA_OVER_PRESSURE)
+        self._apply_settings_readback(collected)
 
         # Merge with last known persistent data, then overwrite with fresh values
         merged = {**{k: self._last_raw.get(k) for k in _PERSISTENT_KEYS}, **collected}

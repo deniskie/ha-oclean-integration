@@ -153,6 +153,12 @@ BLE_POLL_TOTAL_TIMEOUT = 60
 # actions transfer only a few bytes; still generous enough for 3 connect
 # attempts through a slow ESPHome proxy plus the post-connect delay.
 BLE_ACTION_TOTAL_TIMEOUT = 45
+# The app waits for the brush's "020F...OK" reply before it treats a brush-head
+# reset as done (APK 4.0.8 g/b.java:71-96, error 0x51 on timeout).
+BRUSH_HEAD_RESET_ACK_TIMEOUT = 3.0
+# Range of the Brush Head Lifetime number entity (days).
+BRUSH_HEAD_MAX_DAYS_MIN = 30
+BRUSH_HEAD_MAX_DAYS_MAX = 365
 # Timeout for a single write_gatt_char() call in the polling path.
 # Guards against BlueZ or ESPHome proxy hangs on individual write operations.
 BLE_WRITE_TIMEOUT = 5.0
@@ -174,12 +180,10 @@ CMD_SET_BRUSH_SCHEME_CONT = bytes.fromhex("020B")  # packet 2 header (MTU split 
 CMD_AREA_REMIND = bytes.fromhex("020D")  # + 0x01 (on) / 0x00 (off)
 # Over-pressure alert command (C3376s.G0, OcleanBleManager.setOverPressure)
 CMD_OVER_PRESSURE = bytes.fromhex("0212")  # + 0x01 (on) / 0x00 (off)
-# Remind switch command (C3335a.mo5297R0, OcleanBleManager.setRemindSwitch)
-CMD_REMIND_SWITCH = bytes.fromhex("0239")  # + 0x01 (on) / 0x00 (off)
-# Running switch command (C3335a.mo5300T0, OcleanBleManager.setRunningSwitch)
-CMD_RUNNING_SWITCH = bytes.fromhex("0240")  # + 0x01 (on) / 0x00 (off)
 # Brush head max lifetime command (mo5345x, OcleanBleManager.setRunningHeadMaxTime)
-CMD_BRUSH_HEAD_MAX_DAYS = bytes.fromhex("0217")  # + 2-byte big-endian uint16 (days)
+# + uint16: big-endian on every TYPE1 handler (g/e, g/g, g/i), little-endian on
+# OCLEANY5 (g/f mode 2) - see DeviceProtocol.brush_head_max_little_endian.
+CMD_BRUSH_HEAD_MAX_DAYS = bytes.fromhex("0217")
 
 # Coordinator data keys (additional)
 DATA_BRUSH_HEAD_USAGE = "brush_head_usage"
@@ -196,6 +200,7 @@ DATA_LAST_BRUSH_PRESSURE_CODE = "last_brush_pressure_code"  # int 0/50/60/70/80/
 DATA_LAST_BRUSH_GESTURE_ARRAY = "last_brush_gesture_array"  # list[int] len=13 (bytes 18-30)
 DATA_LAST_BRUSH_POWER_ARRAY = "last_brush_power_array"  # list[int] len=12, each 0-3 (nibbles from bytes 30-32)
 DATA_BRUSH_MODE = "brush_mode"  # int: active programme (pNum) from the 0302 settings frame (data byte 11)
+DATA_BRUSH_HEAD_MAX_DAYS = "brush_head_max_days"  # headMaxTimeLong, 0302 data bytes 25-26
 DATA_AREA_REMIND = "area_remind"  # bool: zone reminder switch from the 0302 settings frame (data byte 23)
 DATA_OVER_PRESSURE = "over_pressure"  # bool: over-pressure alert from the 0302 settings frame (data byte 22)
 DATA_LAST_POLL = "last_poll"  # Unix timestamp (seconds) of the last successful BLE poll

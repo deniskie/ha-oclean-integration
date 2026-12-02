@@ -113,3 +113,11 @@ def test_parallel_updates_serialises_ble_actions():
     from custom_components.oclean_ble import number as platform_module
 
     assert platform_module.PARALLEL_UPDATES == 1
+
+
+class TestBrushHeadLifetimeAvailability:
+    @pytest.mark.parametrize(("model", "expected"), [("OCLEANA1", False), ("OCLEANA1e", False), ("OCLEANY3P", True)])
+    def test_available_only_where_the_app_has_0217(self, model, expected):
+        number, coord = _make_number("brush_head_max_days")
+        coord.data.model_id = model
+        assert number.available is expected
