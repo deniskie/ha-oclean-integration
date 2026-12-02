@@ -14,7 +14,10 @@ from tests.fake_brush.records import ClockState
 _Y3P_STATE = bytes.fromhex("0303020f05370200")  # logs/20260316_#49_McGiverGim_oclean_ble.log:28
 _Y3MH_STATE = bytes.fromhex("0303020e461b0100")  # logs/20260311_#19_NicGray78_v2.log:7
 _X20_STATE = bytes.fromhex("0303020ff260")  # logs/20260309_#37_merlin_X20_oclean_ble.log:23
-_Y3PB_SETTINGS = bytes.fromhex("03021a0c0207252700010f00f00046005f040001")  # issue #155 comment (07:37)
+_Y3PB_SETTINGS = (
+    bytes.fromhex("03022324") + bytes(16),  # assumed: first packet was not posted
+    bytes.fromhex("03021a0c0207252700010f00f00046005f040001"),  # issue #155 comment (07:37)
+)
 
 _SRC_0201 = "issue #155: Y3MH accepts 0201; other TYPE1 models assumed"
 _SRC_020E_NO = "assumed (020E is the TYPE0 command; no TYPE1 capture shows it acting)"
@@ -34,7 +37,7 @@ class DeviceProfile:
     fbb86_has_cccd: bool
     keeps_clock_across_connections: bool
     state_frame: bytes
-    settings_frame: bytes | None
+    settings_packets: tuple[bytes, ...]  # the '#'-framed 0302 reply, one entry per notification
     sources: dict[str, str] = field(default_factory=dict)
 
 
@@ -66,7 +69,7 @@ def _type1(
         fbb86_has_cccd=True,
         keeps_clock_across_connections=True,
         state_frame=state_frame,
-        settings_frame=None,
+        settings_packets=(),
         sources={**base, **sources},
     )
 
@@ -138,7 +141,7 @@ PROFILES: dict[str, DeviceProfile] = {
             fbb86_has_cccd=True,
             keeps_clock_across_connections=False,
             state_frame=_Y3P_STATE,
-            settings_frame=_Y3PB_SETTINGS,
+            settings_packets=_Y3PB_SETTINGS,
             sources={
                 "start_clock": "issue #155: records 00 00 02 00 09 1f (year 0, month 0)",
                 "ignores_0201": "APK 4.0.8 g/g.java:137-151 — 0201 is the only clock command; "
@@ -146,7 +149,8 @@ PROFILES: dict[str, DeviceProfile] = {
                 "accepts_020e": "APK 4.0.8 g/g.java has no 020E (not sent, not in its reply switch)",
                 "keeps_clock": "#155 (2026-12-02 08:59): sessions brushed between polls stored with month=0",
                 "state_frame": "assumed (borrowed from Y3P)",
-                "settings_frame": "issue #155 comment, 0302 reply at 07:37",
+                "settings_frame": "issue #155 comment, 0302 reply at 07:37 (second packet); "
+                "first packet assumed: '#' + length 0x24 + 16 zero bytes",
                 "dis": "logs/155/oclean_y3pb_debug.log (sw 1.0.2.5, hw HH 00 03 00 04)",
             },
         ),
@@ -175,7 +179,7 @@ PROFILES: dict[str, DeviceProfile] = {
             fbb86_has_cccd=False,
             keeps_clock_across_connections=True,
             state_frame=_Y3MH_STATE,
-            settings_frame=None,
+            settings_packets=(),
             sources={
                 "start_clock": "assumed (no A1 session capture)",
                 "ignores_0201": "assumed",

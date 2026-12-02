@@ -13,6 +13,7 @@ from typing import Any
 from .const import (
     AREA_COVERAGE_NORM_THRESHOLD,
     COVERAGE_PRESSURE_THRESHOLD,
+    DATA_AREA_REMIND,
     DATA_BATTERY,
     DATA_BRUSH_HEAD_DAYS,
     DATA_BRUSH_HEAD_USAGE,
@@ -30,6 +31,7 @@ from .const import (
     DATA_LAST_BRUSH_PRESSURE_RATIO,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
+    DATA_OVER_PRESSURE,
     RESP_BRUSH_AREAS_T1,
     RESP_BRUSH_AREAS_Y3P,
     RESP_DEVICE_INFO,
@@ -170,6 +172,8 @@ def _apply_m18f_metrics(
     record: bytes,
     duration_s: int,
     coverage_norm_threshold: int,
+    raw_area_seconds: bool = False,
+    include_gesture_power: bool = True,
 ) -> None:
     """Populate the per-session metrics shared by all three TYPE1 *B# record parsers.
 
@@ -181,6 +185,10 @@ def _apply_m18f_metrics(
       * tooth-area coverage – share-based over bytes 23-30: a zone counts when
         ``raw / sum * duration >= coverage_norm_threshold`` (the on-device formula;
         see const.py). Bytes 11-15 are pressure, NOT areas (issue #109).
+        With ``raw_area_seconds`` (app profiles with ``isNewValidBrushTime``) a
+        zone counts when its raw value is >= ``coverage_norm_threshold`` seconds.
+      * ``include_gesture_power=False``: handler g/i records have no gestureCode
+        or powerArray (issue #154), so they are not reported.
     """
     pressure_ratio = list(record[11:16])
     result[DATA_LAST_BRUSH_PRESSURE_RATIO] = pressure_ratio
@@ -193,17 +201,25 @@ def _apply_m18f_metrics(
         _LOGGER.debug("Oclean m18f: gesture bytes contain 0xFF padding, areas omitted: %s", area_bytes.hex())
         return
 
-    result[DATA_LAST_BRUSH_GESTURE_CODE] = (record[30] >> 2) & 0x3
+    if include_gesture_power:
+        result[DATA_LAST_BRUSH_GESTURE_CODE] = (record[30] >> 2) & 0x3
+        result[DATA_LAST_BRUSH_POWER_ARRAY] = (
+            _extract_nibbles(record[30]) + _extract_nibbles(record[31]) + _extract_nibbles(record[32])
+        )
     result[DATA_LAST_BRUSH_GESTURE_ARRAY] = list(record[23:31]) + [0, 0, 0, 0]
-    result[DATA_LAST_BRUSH_POWER_ARRAY] = (
-        _extract_nibbles(record[30]) + _extract_nibbles(record[31]) + _extract_nibbles(record[32])
-    )
 
-    share = coverage_norm_threshold / duration_s if duration_s > 0 else None
-    area_dict, _zones_cleaned, _avg, coverage_pct = _build_area_stats(area_bytes, share_threshold=share)
+    if raw_area_seconds:
+        share: float | None = None
+        # a2/b.java: covered when raw >= threshold; _build_area_stats uses ">".
+        area_dict, _zones_cleaned, _avg, coverage_pct = _build_area_stats(
+            area_bytes, coverage_threshold=coverage_norm_threshold - 1
+        )
+    else:
+        share = coverage_norm_threshold / duration_s if duration_s > 0 else None
+        area_dict, _zones_cleaned, _avg, coverage_pct = _build_area_stats(area_bytes, share_threshold=share)
     if any(v > 0 for v in area_bytes):
         result[DATA_LAST_BRUSH_AREAS] = area_dict
-        if share is not None:
+        if share is not None or raw_area_seconds:
             result[DATA_LAST_BRUSH_COVERAGE] = coverage_pct
         _LOGGER.debug(
             "Oclean m18f areas (8 zones, time/zone): %s coverage=%s",
@@ -623,7 +639,11 @@ def _parse_m18f_record(record: bytes) -> dict[str, Any]:
 
 
 def parse_t1_c3385w0_record(
-    record: bytes, coverage_norm_threshold: int = AREA_COVERAGE_NORM_THRESHOLD
+    record: bytes,
+    coverage_norm_threshold: int = AREA_COVERAGE_NORM_THRESHOLD,
+    *,
+    raw_area_seconds: bool = False,
+    include_gesture_power: bool = True,
 ) -> dict[str, Any]:
     """Parse one 42-byte session record for OCLEANY3M / OCLEANY3 (C3385w0 class).
 
@@ -703,7 +723,9 @@ def parse_t1_c3385w0_record(
             result[DATA_LAST_BRUSH_SCORE] = score
 
         # Coverage norm intentionally keeps the scheduled length (APK formula).
-        _apply_m18f_metrics(result, record, scheduled_s, coverage_norm_threshold)
+        _apply_m18f_metrics(
+            result, record, scheduled_s, coverage_norm_threshold, raw_area_seconds, include_gesture_power
+        )
 
         _LOGGER.debug(
             "Oclean C3385w0 record parsed: ts=%d pNum=%d duration=%s score=%s (raw: %s)",
@@ -725,7 +747,11 @@ def parse_t1_c3385w0_record(
 
 
 def parse_t1_c3352g_record(
-    record: bytes, coverage_norm_threshold: int = AREA_COVERAGE_NORM_THRESHOLD
+    record: bytes,
+    coverage_norm_threshold: int = AREA_COVERAGE_NORM_THRESHOLD,
+    *,
+    raw_area_seconds: bool = False,
+    include_gesture_power: bool = True,
 ) -> dict[str, Any]:
     """Parse one 42-byte session record from the C3352g *B# multi-packet stream.
 
@@ -810,7 +836,9 @@ def parse_t1_c3352g_record(
 
         # Coverage norm intentionally keeps the scheduled length (unchanged
         # behaviour; which length the app divides by is not APK-confirmed).
-        _apply_m18f_metrics(result, record, scheduled_s, coverage_norm_threshold)
+        _apply_m18f_metrics(
+            result, record, scheduled_s, coverage_norm_threshold, raw_area_seconds, include_gesture_power
+        )
 
         _LOGGER.debug("Oclean C3352g record point=%d (raw byte 34, APK: not used)", record[34])
         _LOGGER.debug(
@@ -841,7 +869,11 @@ def parse_t1_c3352g_record(
 
 
 def parse_y3p_stream_record(
-    record: bytes, coverage_norm_threshold: int = AREA_COVERAGE_NORM_THRESHOLD
+    record: bytes,
+    coverage_norm_threshold: int = AREA_COVERAGE_NORM_THRESHOLD,
+    *,
+    raw_area_seconds: bool = False,
+    include_gesture_power: bool = True,
 ) -> dict[str, Any]:
     """Parse one 42-byte session record from the OCLEANY3P *B# stream.
 
@@ -903,7 +935,9 @@ def parse_y3p_stream_record(
             result[DATA_LAST_BRUSH_SCORE] = score
 
         # Coverage norm intentionally keeps the scheduled length.
-        _apply_m18f_metrics(result, record, scheduled_s, coverage_norm_threshold)
+        _apply_m18f_metrics(
+            result, record, scheduled_s, coverage_norm_threshold, raw_area_seconds, include_gesture_power
+        )
 
         _LOGGER.debug("Oclean Y3P stream record point=%d (raw byte 34, APK: not used)", record[34])
         _LOGGER.debug(
@@ -1224,6 +1258,32 @@ def _handle_device_info_ack(payload: bytes) -> dict[str, Any]:
     """Handle the 0202 "OK" ACK (clearRunningDate reply; no sensor data payload)."""
     _LOGGER.debug("Oclean device-info ACK: %s", payload.hex())
     return {}
+
+
+def parse_device_settings_frame(data: bytes) -> dict[str, Any]:
+    """Parse the data of a reassembled '#'-framed 0302 settings reply.
+
+    *data* is everything after ``'#'`` + length byte, across all packets (each
+    packet's own ``0302`` prefix removed). APK 4.0.8 reads the same offsets in
+    every BLE handler (g/e, g/f, g/g, g/i via ``w/a.java``):
+      11 pNum, 14-15 headUsedTimeLong, 16-21 device clock (Y-2000 M D h m s),
+      22 overPressure, 23 areaRemind, 24 tz index, 25-26 headMaxTimeLong,
+      27-28 headUsedDays, 29-30 headUsedTimes, 31 deviceLanguage.
+    The frame carries no battery level. Short frames (OCLEANA1a sends 26 bytes,
+    issue #161) yield only the fields they contain.
+    """
+    _LOGGER.debug("Oclean 0302 settings frame: %s  len=%d", data.hex(), len(data))
+    result: dict[str, Any] = {}
+    if len(data) > 11:
+        result[DATA_BRUSH_MODE] = data[11]
+    if len(data) > 23:
+        result[DATA_OVER_PRESSURE] = data[22] != 0
+        result[DATA_AREA_REMIND] = data[23] != 0
+    if len(data) >= 31:
+        result[DATA_BRUSH_HEAD_DAYS] = int.from_bytes(data[27:29], "big")
+        result[DATA_BRUSH_HEAD_USAGE] = int.from_bytes(data[29:31], "big")
+    _LOGGER.debug("Oclean 0302 settings frame parsed: %s", result)
+    return result
 
 
 def _parse_device_settings_response(payload: bytes) -> dict[str, Any]:

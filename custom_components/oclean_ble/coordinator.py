@@ -54,6 +54,7 @@ from .const import (
     CMD_SET_BINDING_SUCCESS,
     CMD_SET_BRUSH_SCHEME,
     CMD_SET_BRUSH_SCHEME_CONT,
+    DATA_AREA_REMIND,
     DATA_BATTERY,
     DATA_BRUSH_HEAD_USAGE,
     DATA_HW_REVISION,
@@ -72,6 +73,7 @@ from .const import (
     DATA_LAST_BRUSH_TIME,
     DATA_LAST_POLL,
     DATA_MODEL_ID,
+    DATA_OVER_PRESSURE,
     DATA_SW_VERSION,
     DIS_HW_REV_UUID,
     DIS_MODEL_UUID,
@@ -81,6 +83,7 @@ from .const import (
     OCLEANY3M_SCHEMES,
     READ_NOTIFY_CHAR_UUID,
     RECEIVE_BRUSH_UUID,
+    RESP_DEVICE_SETTINGS,
     SCHEMES_BY_MODEL,
     STORAGE_VERSION,
     WRITE_CHAR_UUID,
@@ -89,6 +92,7 @@ from .models import OcleanDeviceData
 from .parser import (
     T1_C3352G_RECORD_SIZE,
     parse_battery,
+    parse_device_settings_frame,
     parse_notification,
     parse_t1_c3352g_record,
     parse_t1_c3385w0_record,
@@ -99,9 +103,12 @@ from .program_utils import validate_program_steps
 from .protocol import (
     UNKNOWN,
     DeviceProtocol,
+    format_hw_revision,
+    has_gesture_power,
     is_known_model,
     needs_binding_confirmation,
     protocol_for_model,
+    uses_raw_area_seconds,
 )
 from .statistics import import_new_sessions
 
@@ -357,6 +364,7 @@ def _in_window(start: _dtime, end: _dtime, now: _dtime) -> bool:
 
 # Keys that persist from previous poll when the device is unreachable
 _PERSISTENT_KEYS = (
+    DATA_AREA_REMIND,
     DATA_BATTERY,
     DATA_BRUSH_HEAD_USAGE,
     DATA_LAST_BRUSH_SCORE,
@@ -367,6 +375,7 @@ _PERSISTENT_KEYS = (
     DATA_LAST_BRUSH_AREAS,
     DATA_LAST_BRUSH_PNUM,
     DATA_MODEL_ID,
+    DATA_OVER_PRESSURE,
     DATA_HW_REVISION,
     DATA_SW_VERSION,
 )
@@ -520,6 +529,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         self._remind_switch: bool | None = None
         self._running_switch: bool | None = None
         self._brush_head_max_days: int | None = None
+        # Today's total brushing time for the Duration Rating (APK daily timeLongRatio).
+        self._daily_brush_date: str | None = None
+        self._daily_brush_seconds: int = 0
         # Software brush-head session counter: counts new sessions since the last
         # brush-head reset when the device does not expose a hardware counter via 0302.
         self._brush_head_sw_count: int = 0
@@ -1027,6 +1039,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self._remind_switch = stored.get("remind_switch")
             self._running_switch = stored.get("running_switch")
             self._brush_head_max_days = stored.get("brush_head_max_days")
+            self._daily_brush_date = stored.get("daily_brush_date")
+            self._daily_brush_seconds = stored.get("daily_brush_seconds", 0)
             self._brush_head_sw_count = stored.get("brush_head_sw_count", 0)
             self._active_scheme_pnum = stored.get("active_scheme_pnum")
             if last_session:
@@ -1036,6 +1050,35 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 self._last_session_ts,
             )
         self._store_loaded = True
+
+    def daily_brush_seconds(self, now: datetime.datetime | None = None) -> int:
+        """Total brushing time of today's sessions (0 once the day has changed)."""
+        today = (now or datetime.datetime.now()).date().isoformat()
+        return self._daily_brush_seconds if self._daily_brush_date == today else 0
+
+    def _add_daily_brush_time(
+        self,
+        sessions: list[dict[str, Any]],
+        threshold_ts: int,
+        now: datetime.datetime | None = None,
+    ) -> None:
+        """Add the duration of every new session from today to the daily total.
+
+        APK 4.0.8 MineReportModel: timeLongRatio = sum of the day's timeLong / 240
+        (issue #154). Only sessions newer than *threshold_ts* count, so a session
+        reported again by a later poll is not added twice.
+        """
+        today = (now or datetime.datetime.now()).date().isoformat()
+        if self._daily_brush_date != today:
+            self._daily_brush_date = today
+            self._daily_brush_seconds = 0
+        for s in sessions:
+            ts = s.get(DATA_LAST_BRUSH_TIME, 0)
+            duration = s.get(DATA_LAST_BRUSH_DURATION)
+            if ts <= threshold_ts or not duration:
+                continue
+            if datetime.datetime.fromtimestamp(ts).date().isoformat() == today:
+                self._daily_brush_seconds += int(duration)
 
     async def _save_store(self) -> None:
         """Persist coordinator state to HA storage."""
@@ -1050,6 +1093,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 "remind_switch": self._remind_switch,
                 "running_switch": self._running_switch,
                 "brush_head_max_days": self._brush_head_max_days,
+                "daily_brush_date": self._daily_brush_date,
+                "daily_brush_seconds": self._daily_brush_seconds,
                 "brush_head_sw_count": self._brush_head_sw_count,
                 "active_scheme_pnum": self._active_scheme_pnum,
                 "last_session": last_session,
@@ -1119,6 +1164,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # Count new sessions before _import_new_sessions updates _last_session_ts
         count_threshold = max(self._last_session_ts, self._new_session_baseline_ts)
         new_session_count = sum(1 for s in all_sessions if s.get(DATA_LAST_BRUSH_TIME, 0) > count_threshold)
+        self._add_daily_brush_time(all_sessions, count_threshold)
 
         # Import new sessions into HA long-term statistics
         if all_sessions:
@@ -1151,6 +1197,12 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     "sw brush-head count incremented by %d → %d", new_session_count, self._brush_head_sw_count
                 )
             collected[DATA_BRUSH_HEAD_USAGE] = self._brush_head_sw_count
+
+        # Switch states reported by the brush's 0302 settings frame (issue #154).
+        if DATA_AREA_REMIND in collected:
+            self._area_remind = collected.pop(DATA_AREA_REMIND)
+        if DATA_OVER_PRESSURE in collected:
+            self._over_pressure = collected.pop(DATA_OVER_PRESSURE)
 
         # Merge with last known persistent data, then overwrite with fresh values
         merged = {**{k: self._last_raw.get(k) for k in _PERSISTENT_KEYS}, **collected}
@@ -1260,6 +1312,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             "parse_fn": parse_t1_c3385w0_record,
         }
 
+        # '#'-framed 0302 settings reply (all APK handlers, w/a.java): first packet
+        # 0302 '#' LL + data, continuation packets 0302 + data, LL - 2 data bytes.
+        _s302: dict[str, Any] = {"in_progress": False, "buf": bytearray(), "expected": 0}
+
+        def _finish_settings() -> None:
+            buf = bytes(_s302["buf"])
+            _s302["in_progress"] = False
+            _s302["buf"] = bytearray()
+            _accept(parse_device_settings_frame(buf))
+
         # Magic header bytes for the *B# multi-packet format (after 0307 prefix).
         _T1_MAGIC = b"\x2a\x42\x23"  # '*B#'
 
@@ -1297,9 +1359,20 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             # default (9); all other TYPE1 models use the default.
             _model = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None) or ""
             norm_thr = AREA_COVERAGE_Y3PD_THRESHOLD if _model == "OCLEANY3PD" else AREA_COVERAGE_NORM_THRESHOLD
+            # Devices the app identifies by an "HH" hardware revision (issue #154).
+            _hw = collected.get(DATA_HW_REVISION) or (self.data.hw_revision if self.data else None)
+            raw_secs = uses_raw_area_seconds(_hw)
+            gesture_power = has_gesture_power(_hw)
             _log.debug("*B# reassembly complete: parsing %d record(s)", num_records)
             for chunk in records:
-                _accept(parse_fn(chunk, coverage_norm_threshold=norm_thr))
+                _accept(
+                    parse_fn(
+                        chunk,
+                        coverage_norm_threshold=norm_thr,
+                        raw_area_seconds=raw_secs,
+                        include_gesture_power=gesture_power,
+                    )
+                )
 
         def handler(_sender: Any, raw: bytearray) -> None:
             data = bytes(raw)
@@ -1323,6 +1396,22 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 if len(_t1["buf"]) >= _t1["expected"] or len(split_t1_records(bytes(_t1["buf"]))) >= _t1["count"]:
                     _flush_t1_buffer()
                 return
+
+            # --- '#'-framed 0302 settings reply (issue #154) ---
+            if data[:2] == RESP_DEVICE_SETTINGS:
+                if _s302["in_progress"]:
+                    _s302["buf"].extend(data[2:])
+                    if len(_s302["buf"]) >= _s302["expected"]:
+                        _finish_settings()
+                    return
+                if len(data) >= 4 and data[2] == 0x23 and data[3] >= 4:
+                    _s302["buf"] = bytearray(data[4:])
+                    _s302["expected"] = data[3] - 2
+                    _s302["in_progress"] = True
+                    _log.debug("0302 '#' frame: expecting %d data bytes", _s302["expected"])
+                    if len(_s302["buf"]) >= _s302["expected"]:
+                        _finish_settings()
+                    return
 
             # --- Normal notification dispatch ---
             parsed = parse_notification(data)
@@ -1373,6 +1462,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             arrived before the connection is torn down but before the full
             expected byte count was reached (e.g. slow ESPHome BLE proxy).
             """
+            if _s302["in_progress"]:
+                _log.debug("0302 partial flush: %d/%d bytes", len(_s302["buf"]), _s302["expected"])
+                _finish_settings()
             if _t1["in_progress"] and _t1["buf"]:
                 # split_t1_records drops an incomplete trailing fragment itself.
                 _log.debug(
@@ -1609,7 +1701,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     device_registry.async_update_device(
                         device_entry.id,
                         sw_version=sw_version,
-                        hw_version=hw_revision,
+                        hw_version=format_hw_revision(hw_revision),
                         model=model_id,
                     )
                     self._log.debug(

@@ -187,9 +187,9 @@ class FakeOcleanBrush:
         return "handled", [(READ_NOTIFY_CHAR_UUID, bytes(frame))]
 
     def _on_030201(self, _data: bytes) -> tuple[Outcome, list[Reply]]:
-        if self.profile.settings_frame is None:
+        if not self.profile.settings_packets:
             return "handled", []
-        return "handled", [(READ_NOTIFY_CHAR_UUID, self.profile.settings_frame)]
+        return "handled", [(READ_NOTIFY_CHAR_UUID, p) for p in self.profile.settings_packets]
 
     def _on_0307(self, _data: bytes) -> tuple[Outcome, list[Reply]]:
         records = [self._encode(s) for s in self.sessions]

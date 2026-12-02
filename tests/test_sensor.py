@@ -367,49 +367,16 @@ class TestDiagnosticBlockTidyUp:
 
 
 class TestOcleanDurationRatingSensor:
+    """Per-session behaviour was replaced by the app's daily value (issue #154);
+    the daily total is tested in tests/test_daily_duration.py."""
+
     def test_none_when_no_data(self):
         sensor = _make_duration_rating_sensor(data=None)
         assert sensor.native_value is None
 
-    def test_none_when_duration_missing(self):
-        sensor = _make_duration_rating_sensor(data={DATA_LAST_BRUSH_DURATION: None})
-        assert sensor.native_value is None
-
-    def test_full_duration_returns_100(self):
-        sensor = _make_duration_rating_sensor(data={DATA_LAST_BRUSH_DURATION: 240})
-        assert sensor.native_value == 100
-
-    def test_half_duration_returns_50(self):
-        sensor = _make_duration_rating_sensor(data={DATA_LAST_BRUSH_DURATION: 120})
-        assert sensor.native_value == 50
-
-    def test_over_target_capped_at_100(self):
-        sensor = _make_duration_rating_sensor(data={DATA_LAST_BRUSH_DURATION: 480})
-        assert sensor.native_value == 100
-
-    def test_zero_duration_returns_0(self):
-        sensor = _make_duration_rating_sensor(data={DATA_LAST_BRUSH_DURATION: 0})
-        assert sensor.native_value == 0
-
-    def test_short_duration_rounds(self):
-        # 60 / 240 * 100 = 25
-        sensor = _make_duration_rating_sensor(data={DATA_LAST_BRUSH_DURATION: 60})
-        assert sensor.native_value == 25
-
-    def test_available_false_when_session_exists_no_duration(self):
-        sensor = _make_duration_rating_sensor(
-            data={DATA_LAST_BRUSH_TIME: 1_700_000_000, DATA_LAST_BRUSH_DURATION: None}
-        )
+    def test_unavailable_when_no_data(self):
+        sensor = _make_duration_rating_sensor(data=None)
         assert sensor.available is False
-
-    def test_available_true_when_duration_present(self):
-        sensor = _make_duration_rating_sensor(data={DATA_LAST_BRUSH_TIME: 1_700_000_000, DATA_LAST_BRUSH_DURATION: 120})
-        assert sensor.available is True
-
-
-# ---------------------------------------------------------------------------
-# OcleanPressureDetailSensor
-# ---------------------------------------------------------------------------
 
 
 class TestOcleanPressureDetailSensor:

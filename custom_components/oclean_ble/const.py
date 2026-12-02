@@ -195,7 +195,9 @@ DATA_LAST_BRUSH_PRESSURE_RATIO = "last_brush_pressure_ratio"  # list[int] len=5 
 DATA_LAST_BRUSH_PRESSURE_CODE = "last_brush_pressure_code"  # int 0/50/60/70/80/90 (APK a.b.m14b over pressureRatio)
 DATA_LAST_BRUSH_GESTURE_ARRAY = "last_brush_gesture_array"  # list[int] len=13 (bytes 18-30)
 DATA_LAST_BRUSH_POWER_ARRAY = "last_brush_power_array"  # list[int] len=12, each 0-3 (nibbles from bytes 30-32)
-DATA_BRUSH_MODE = "brush_mode"  # int: active brushing mode number from 0302 device-settings response (byte 5)
+DATA_BRUSH_MODE = "brush_mode"  # int: active programme (pNum) from the 0302 settings frame (data byte 11)
+DATA_AREA_REMIND = "area_remind"  # bool: zone reminder switch from the 0302 settings frame (data byte 23)
+DATA_OVER_PRESSURE = "over_pressure"  # bool: over-pressure alert from the 0302 settings frame (data byte 22)
 DATA_LAST_POLL = "last_poll"  # Unix timestamp (seconds) of the last successful BLE poll
 DATA_DURATION_RATIO = "duration_ratio"  # int 0-100+: duration/240*100 (APK: MineReportModel.timeLongRatio)
 

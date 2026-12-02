@@ -12,6 +12,8 @@ import pytest
 
 from custom_components.oclean_ble.const import (
     DATA_BATTERY,
+    DATA_BRUSH_HEAD_DAYS,
+    DATA_BRUSH_HEAD_USAGE,
     DATA_LAST_BRUSH_TIME,
     DATA_MODEL_ID,
     READ_NOTIFY_CHAR_UUID,
@@ -126,6 +128,16 @@ async def test_seventeen_sessions_all_import():  # Review Focus 3
     whens = [s.when for s in b.sessions]
     r = await run_fake_poll(make_known_coordinator("OCLEANY3P"), b)
     assert times(r) == [int(t.timestamp()) for t in whens]
+
+
+async def test_y3pb_settings_reply_sets_head_counter_and_switches():  # issue #154/#155
+    b = fake("OCLEANY3PB")
+    coord = make_known_coordinator("OCLEANY3PB")
+    r = await run_fake_poll(coord, b)
+    assert r.data[DATA_BRUSH_HEAD_USAGE] == 95
+    assert r.data[DATA_BRUSH_HEAD_DAYS] == 70
+    assert coord.area_remind is True
+    assert coord.over_pressure is False
 
 
 async def test_never_used_brush_imports_nothing():  # Review Focus 2
