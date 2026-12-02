@@ -58,7 +58,9 @@ def test_y3pb_quirks():
     assert not p.accepts_020e
     assert not p.keeps_clock_across_connections
     assert p.start_clock is ClockState.NEVER_SET
-    assert p.settings_frame == bytes.fromhex("03021a0c0207252700010f00f00046005f040001")
+    # 0302 is a two-packet '#' frame; only the second packet was posted in #155
+    assert p.settings_packets[0][:4] == bytes.fromhex("03022324")
+    assert p.settings_packets[1] == bytes.fromhex("03021a0c0207252700010f00f00046005f040001")
 
 
 def test_only_y3pb_has_y3pb_quirks():

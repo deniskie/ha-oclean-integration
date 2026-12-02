@@ -13,6 +13,7 @@ from typing import Any
 from .const import (
     AREA_COVERAGE_NORM_THRESHOLD,
     COVERAGE_PRESSURE_THRESHOLD,
+    DATA_AREA_REMIND,
     DATA_BATTERY,
     DATA_BRUSH_HEAD_DAYS,
     DATA_BRUSH_HEAD_USAGE,
@@ -30,6 +31,7 @@ from .const import (
     DATA_LAST_BRUSH_PRESSURE_RATIO,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
+    DATA_OVER_PRESSURE,
     RESP_BRUSH_AREAS_T1,
     RESP_BRUSH_AREAS_Y3P,
     RESP_DEVICE_INFO,
@@ -1224,6 +1226,32 @@ def _handle_device_info_ack(payload: bytes) -> dict[str, Any]:
     """Handle the 0202 "OK" ACK (clearRunningDate reply; no sensor data payload)."""
     _LOGGER.debug("Oclean device-info ACK: %s", payload.hex())
     return {}
+
+
+def parse_device_settings_frame(data: bytes) -> dict[str, Any]:
+    """Parse the data of a reassembled '#'-framed 0302 settings reply.
+
+    *data* is everything after ``'#'`` + length byte, across all packets (each
+    packet's own ``0302`` prefix removed). APK 4.0.8 reads the same offsets in
+    every BLE handler (g/e, g/f, g/g, g/i via ``w/a.java``):
+      11 pNum, 14-15 headUsedTimeLong, 16-21 device clock (Y-2000 M D h m s),
+      22 overPressure, 23 areaRemind, 24 tz index, 25-26 headMaxTimeLong,
+      27-28 headUsedDays, 29-30 headUsedTimes, 31 deviceLanguage.
+    The frame carries no battery level. Short frames (OCLEANA1a sends 26 bytes,
+    issue #161) yield only the fields they contain.
+    """
+    _LOGGER.debug("Oclean 0302 settings frame: %s  len=%d", data.hex(), len(data))
+    result: dict[str, Any] = {}
+    if len(data) > 11:
+        result[DATA_BRUSH_MODE] = data[11]
+    if len(data) > 23:
+        result[DATA_OVER_PRESSURE] = data[22] != 0
+        result[DATA_AREA_REMIND] = data[23] != 0
+    if len(data) >= 31:
+        result[DATA_BRUSH_HEAD_DAYS] = int.from_bytes(data[27:29], "big")
+        result[DATA_BRUSH_HEAD_USAGE] = int.from_bytes(data[29:31], "big")
+    _LOGGER.debug("Oclean 0302 settings frame parsed: %s", result)
+    return result
 
 
 def _parse_device_settings_response(payload: bytes) -> dict[str, Any]:

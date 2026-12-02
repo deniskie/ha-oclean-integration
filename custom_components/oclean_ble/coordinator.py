@@ -54,6 +54,7 @@ from .const import (
     CMD_SET_BINDING_SUCCESS,
     CMD_SET_BRUSH_SCHEME,
     CMD_SET_BRUSH_SCHEME_CONT,
+    DATA_AREA_REMIND,
     DATA_BATTERY,
     DATA_BRUSH_HEAD_USAGE,
     DATA_HW_REVISION,
@@ -72,6 +73,7 @@ from .const import (
     DATA_LAST_BRUSH_TIME,
     DATA_LAST_POLL,
     DATA_MODEL_ID,
+    DATA_OVER_PRESSURE,
     DATA_SW_VERSION,
     DIS_HW_REV_UUID,
     DIS_MODEL_UUID,
@@ -81,6 +83,7 @@ from .const import (
     OCLEANY3M_SCHEMES,
     READ_NOTIFY_CHAR_UUID,
     RECEIVE_BRUSH_UUID,
+    RESP_DEVICE_SETTINGS,
     SCHEMES_BY_MODEL,
     STORAGE_VERSION,
     WRITE_CHAR_UUID,
@@ -89,6 +92,7 @@ from .models import OcleanDeviceData
 from .parser import (
     T1_C3352G_RECORD_SIZE,
     parse_battery,
+    parse_device_settings_frame,
     parse_notification,
     parse_t1_c3352g_record,
     parse_t1_c3385w0_record,
@@ -357,6 +361,7 @@ def _in_window(start: _dtime, end: _dtime, now: _dtime) -> bool:
 
 # Keys that persist from previous poll when the device is unreachable
 _PERSISTENT_KEYS = (
+    DATA_AREA_REMIND,
     DATA_BATTERY,
     DATA_BRUSH_HEAD_USAGE,
     DATA_LAST_BRUSH_SCORE,
@@ -367,6 +372,7 @@ _PERSISTENT_KEYS = (
     DATA_LAST_BRUSH_AREAS,
     DATA_LAST_BRUSH_PNUM,
     DATA_MODEL_ID,
+    DATA_OVER_PRESSURE,
     DATA_HW_REVISION,
     DATA_SW_VERSION,
 )
@@ -1152,6 +1158,12 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 )
             collected[DATA_BRUSH_HEAD_USAGE] = self._brush_head_sw_count
 
+        # Switch states reported by the brush's 0302 settings frame (issue #154).
+        if DATA_AREA_REMIND in collected:
+            self._area_remind = collected.pop(DATA_AREA_REMIND)
+        if DATA_OVER_PRESSURE in collected:
+            self._over_pressure = collected.pop(DATA_OVER_PRESSURE)
+
         # Merge with last known persistent data, then overwrite with fresh values
         merged = {**{k: self._last_raw.get(k) for k in _PERSISTENT_KEYS}, **collected}
 
@@ -1260,6 +1272,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             "parse_fn": parse_t1_c3385w0_record,
         }
 
+        # '#'-framed 0302 settings reply (all APK handlers, w/a.java): first packet
+        # 0302 '#' LL + data, continuation packets 0302 + data, LL - 2 data bytes.
+        _s302: dict[str, Any] = {"in_progress": False, "buf": bytearray(), "expected": 0}
+
+        def _finish_settings() -> None:
+            buf = bytes(_s302["buf"])
+            _s302["in_progress"] = False
+            _s302["buf"] = bytearray()
+            _accept(parse_device_settings_frame(buf))
+
         # Magic header bytes for the *B# multi-packet format (after 0307 prefix).
         _T1_MAGIC = b"\x2a\x42\x23"  # '*B#'
 
@@ -1324,6 +1346,22 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     _flush_t1_buffer()
                 return
 
+            # --- '#'-framed 0302 settings reply (issue #154) ---
+            if data[:2] == RESP_DEVICE_SETTINGS:
+                if _s302["in_progress"]:
+                    _s302["buf"].extend(data[2:])
+                    if len(_s302["buf"]) >= _s302["expected"]:
+                        _finish_settings()
+                    return
+                if len(data) >= 4 and data[2] == 0x23 and data[3] >= 4:
+                    _s302["buf"] = bytearray(data[4:])
+                    _s302["expected"] = data[3] - 2
+                    _s302["in_progress"] = True
+                    _log.debug("0302 '#' frame: expecting %d data bytes", _s302["expected"])
+                    if len(_s302["buf"]) >= _s302["expected"]:
+                        _finish_settings()
+                    return
+
             # --- Normal notification dispatch ---
             parsed = parse_notification(data)
             _log.debug("notification parsed: %s", parsed)
@@ -1373,6 +1411,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             arrived before the connection is torn down but before the full
             expected byte count was reached (e.g. slow ESPHome BLE proxy).
             """
+            if _s302["in_progress"]:
+                _log.debug("0302 partial flush: %d/%d bytes", len(_s302["buf"]), _s302["expected"])
+                _finish_settings()
             if _t1["in_progress"] and _t1["buf"]:
                 # split_t1_records drops an incomplete trailing fragment itself.
                 _log.debug(
