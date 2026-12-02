@@ -40,8 +40,8 @@ set_custom_scheme:
     steps:
       name: Steps
       description: >
-        Ordered list of 1-9 steps, each with a gear (1-41) and duration (1-255 s).
-        Ten or more steps exceed the BLE packet limit and are rejected.
+        Ordered list of 1-8 steps, each with a gear (1-41) and duration (1-255 s).
+        The brush firmware only runs the first 8 steps.
       required: true
       selector:
         object:
@@ -61,7 +61,7 @@ save_custom_program:
     steps:
       name: Steps
       description: >
-        Ordered list of 1-9 steps, each with a gear (1-41 Clean/Whitening/
+        Ordered list of 1-8 steps, each with a gear (1-41 Clean/Whitening/
         Massage) and a duration in seconds (1-255).
       required: true
       selector:

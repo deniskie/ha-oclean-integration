@@ -205,6 +205,26 @@ automation:
 
 The `oclean_ble.poll` action is also available when automatic polling is active – it simply triggers an immediate poll in addition to the regular schedule.
 
+### Custom Brushing Programmes
+
+You can define your own named programmes once and run them on any of your brushes. They appear in every device's **Brush Scheme** select next to the model presets.
+
+```yaml
+action: oclean_ble.save_custom_program
+data:
+  name: Intensive
+  steps:
+    - gear: 20
+      duration: 60
+    - gear: 34
+      duration: 30
+```
+
+- Each programme has 1–8 steps; `gear` is 1–41 (1–32 Clean, 33–36 Whitening, 37–40 Massage), `duration` is 1–255 s.
+- Custom programmes get programme numbers from 120 upwards, so they never collide with a preset. Pass an existing `pnum` to overwrite one in place.
+- `oclean_ble.delete_custom_program` (with `pnum`) removes a programme. The select's `programs` attribute lists all presets and custom programmes, e.g. for a dashboard editor.
+- `oclean_ble.set_custom_scheme` writes an ad-hoc programme (`entry_id`, `pnum`, `steps`) directly to one device without storing it.
+
 ### Post-Brush Cooldown
 
 After a new session is detected, polling can be paused for a configurable number of hours. This avoids unnecessary Bluetooth connections immediately after brushing, when no new data is expected.

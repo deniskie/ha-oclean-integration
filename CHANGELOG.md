@@ -1,5 +1,29 @@
 # Changelog
 
+## [v1.5.0] – 2026-12-02
+
+### New Features
+
+- **Named custom brushing programmes, shared across devices (PR #177).** Three new actions manage your own programmes: `oclean_ble.save_custom_program` stores a named programme (1–8 steps, each a gear 1–41 and a duration of 1–255 s) in a global store shared by all Oclean devices, `oclean_ble.delete_custom_program` removes one, and `oclean_ble.set_custom_scheme` writes an arbitrary programme number and step list directly to one device. Saved programmes appear in every device's **Brush Scheme** select next to the model presets; the select's `programs` attribute exposes them for a dashboard editor. Custom programmes use programme numbers 120 and up, so they never collide with a preset. Thanks to @PPP01.
+- **Italian translation (PR #148).**
+
+### Fixes
+
+- **TYPE1 status and settings queries reach the brush again (PR #173).** Since March 2026 the `0303` (status), `0202` (device info) and `0302` (settings) queries went to the wrong characteristic on Oclean X / X Pro / X Pro Elite and the TYPE1 fallback, and the brush never answered them. Brush-head counters and the brushing state were therefore not updated (battery kept working via the standard battery service). They now go to `fbb85` as in the official app; only the `0307` session query stays on `fbb89`.
+- **Session records no longer shift after a short record (issue #154).** Some sessions are stored as a short 24-byte record without gesture or score data. Fixed 42-byte slicing shifted every following record, so sessions were rejected with "implausible year_base". Records are now split at their real boundary; short records simply have no areas/score.
+- **ESPHome Bluetooth proxy: notifications on characteristics without CCCD (issue #167, PR #168).** On an OCLEANY3 behind an ESPHome proxy, subscribing to `fbb86`/`fbb90` failed with "Invalid handle", so no session data ever arrived. These characteristics are now subscribed directly through the proxy without a descriptor write. Thanks to @maljaysia.
+- **One mis-parsed future timestamp no longer blocks all session imports (issue #172).** Sessions dated more than 24 h in the future are dropped, and a stored future "last session" is reset on load. Before, a single garbage record (year 2255) made every real session look already imported.
+- **Oclean Air 1a battery no longer jumps to 35 % / 26 % (issue #161).** Short `0302` frames are no longer read as battery level.
+- **Oclean X Pro Digital (OCLEANY3PB) time calibration (issue #155).** This model ignores the usual date/time calibration, so its records carried year 0 and were all rejected. It now additionally receives the timestamp-based calibration (`020E`) used by related models. Unconfirmed on real hardware yet – please report back if your Y3PB still imports no sessions.
+- **Home Assistant deprecations (issues #170, #171).** Statistics metadata now carries `unit_class`, and the device registry lookup uses the per-config-entry API (with fallback for older cores).
+
+### Improvements
+
+- CI runs the test suite on Python 3.12, 3.13 and 3.14.
+- Dependency updates: ruff ≥ 0.17.6, mypy ≥ 2.4.1, pytest ≥ 9.2.0, pytest-asyncio ≥ 1.5.0.
+
+---
+
 ## [v1.4.0] – 2026-09-19
 
 ### New Features

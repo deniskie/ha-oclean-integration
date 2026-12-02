@@ -866,7 +866,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         Unlike async_set_brush_scheme this does NOT require *pnum* to exist in a
         preset dict — it writes whatever (gear, duration) steps are given, which
-        is what enables custom programmes.  Validates ranges and the 1-9 step
+        is what enables custom programmes.  Validates ranges and the 1-8 step
         ceiling.  Raises ValueError on invalid input, BleakError on connection
         failure.
         """
