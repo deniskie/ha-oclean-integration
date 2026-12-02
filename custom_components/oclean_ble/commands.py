@@ -20,7 +20,7 @@ from .const import (
     CMD_CALIBRATE_TIME_PREFIX,
     CMD_CALIBRATE_TIME_T1_PREFIX,
     CMD_CLEAR_BRUSH_HEAD,
-    CMD_DEVICE_INFO,
+    CMD_CLEAR_RUNNING_DATA,
     CMD_OVER_PRESSURE,
     CMD_QUERY_DEVICE_SETTINGS,
     CMD_QUERY_EXTENDED_DATA_T1,
@@ -28,8 +28,6 @@ from .const import (
     CMD_QUERY_RUNNING_DATA_NEXT,
     CMD_QUERY_RUNNING_DATA_T1,
     CMD_QUERY_STATUS,
-    CMD_REMIND_SWITCH,
-    CMD_RUNNING_SWITCH,
     CMD_SET_BRUSH_SCHEME,
     READ_NOTIFY_CHAR_UUID,
     RECEIVE_BRUSH_UUID,
@@ -80,7 +78,6 @@ _BOTH = (SEND_BRUSH_CMD_UUID, WRITE_CHAR_UUID)
 KNOWN_COMMANDS: tuple[OcleanCommand, ...] = (
     # --- read-only queries -------------------------------------------------
     OcleanCommand("status", CMD_QUERY_STATUS, _BOTH, RESP_STATE, True, "Status + battery (mo5295Q0)"),
-    OcleanCommand("device_info", CMD_DEVICE_INFO, _BOTH, RESP_DEVICE_INFO, True, "Device info ACK (mo5310r0)"),
     OcleanCommand(
         "device_settings",
         CMD_QUERY_DEVICE_SETTINGS,
@@ -132,9 +129,17 @@ KNOWN_COMMANDS: tuple[OcleanCommand, ...] = (
     OcleanCommand("set_brush_scheme", CMD_SET_BRUSH_SCHEME, (WRITE_CHAR_UUID,), None, False, "+scheme packet"),
     OcleanCommand("area_remind", CMD_AREA_REMIND, (WRITE_CHAR_UUID,), None, False, "+01 on / 00 off"),
     OcleanCommand("over_pressure", CMD_OVER_PRESSURE, (WRITE_CHAR_UUID,), None, False, "+01 on / 00 off"),
-    OcleanCommand("remind_switch", CMD_REMIND_SWITCH, (WRITE_CHAR_UUID,), None, False, "+01 on / 00 off"),
-    OcleanCommand("running_switch", CMD_RUNNING_SWITCH, (WRITE_CHAR_UUID,), None, False, "+01 on / 00 off"),
     OcleanCommand("brush_head_max_days", CMD_BRUSH_HEAD_MAX_DAYS, (WRITE_CHAR_UUID,), None, False, "+2-byte BE days"),
+    # 0202 is clearRunningDate (APK 4.0.8 g.d.s0()): it DELETES every session
+    # stored on the brush (issue #155). Never probed; send_command only on request.
+    OcleanCommand(
+        "clear_running_data",
+        CMD_CLEAR_RUNNING_DATA,
+        (WRITE_CHAR_UUID,),
+        RESP_DEVICE_INFO,
+        False,
+        "DELETES all sessions stored on the brush (clearRunningDate)",
+    ),
 )
 
 COMMANDS_BY_KEY: dict[str, OcleanCommand] = {cmd.key: cmd for cmd in KNOWN_COMMANDS}
