@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.5.6] – 2026-12-02
+
+### Changes
+
+- **Oclean X Pro Digital (`OCLEANY3PB`): the debug log shows whether the brush keeps its clock (issue #155, diagnostic).** This brush stores sessions without a valid date, although the integration sets its clock exactly as the official app does. To find out why, the integration now reads the brush's clock once *before* setting it on every poll of this model. Every settings reply also logs the device clock for all models (`0302 device clock`). Polls of the X Pro Digital take 1.5–3 s longer; nothing else changes.
+
 ## [v1.5.5] – 2026-12-02
 
 ### Fixes
