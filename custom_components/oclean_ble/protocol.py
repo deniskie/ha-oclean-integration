@@ -12,7 +12,6 @@ from dataclasses import dataclass
 
 from .const import (
     CHANGE_INFO_UUID,
-    CMD_DEVICE_INFO,
     CMD_QUERY_DEVICE_SETTINGS,
     CMD_QUERY_RUNNING_DATA,
     CMD_QUERY_RUNNING_DATA_T1,
@@ -65,7 +64,6 @@ TYPE0 = DeviceProtocol(
     notify_chars=(READ_NOTIFY_CHAR_UUID, CHANGE_INFO_UUID),
     query_commands=(
         (WRITE_CHAR_UUID, CMD_QUERY_STATUS),
-        (WRITE_CHAR_UUID, CMD_DEVICE_INFO),
         (WRITE_CHAR_UUID, CMD_QUERY_DEVICE_SETTINGS),
         (WRITE_CHAR_UUID, CMD_QUERY_RUNNING_DATA),
     ),
@@ -76,13 +74,14 @@ TYPE0 = DeviceProtocol(
 TYPE1 = DeviceProtocol(
     name="Type-1",
     notify_chars=(READ_NOTIFY_CHAR_UUID, RECEIVE_BRUSH_UUID),  # fbb89 write-only, subscribe always fails
-    # APK 4.0.4 (C3385w0 mode 1, C3352g mode 0) and 4.0.8 (g/i, g/e): 0303, 0202
-    # and 030201 are written to fbb85; only 0307 goes to fbb89.  Logs confirm it:
+    # APK 4.0.4 (C3385w0 mode 1, C3352g mode 0) and 4.0.8 (g/i, g/e): 0303 and
+    # 030201 are written to fbb85; only 0307 goes to fbb89.  Logs confirm it:
     # 0303 via fbb89 (bef5be21, Mar 2026) never produced a STATE response, while
     # 0303 via fbb85 always did.
+    # 0202 is deliberately absent: it is clearRunningDate() and wipes the stored
+    # sessions right before 0307 reads them (issue #155, see const.py).
     query_commands=(
         (WRITE_CHAR_UUID, CMD_QUERY_STATUS),
-        (WRITE_CHAR_UUID, CMD_DEVICE_INFO),
         (WRITE_CHAR_UUID, CMD_QUERY_DEVICE_SETTINGS),
         (SEND_BRUSH_CMD_UUID, CMD_QUERY_RUNNING_DATA_T1),
     ),
@@ -105,7 +104,6 @@ TYPE_Z1 = DeviceProtocol(
     notify_chars=(READ_NOTIFY_CHAR_UUID, RECEIVE_BRUSH_UUID),
     query_commands=(
         (WRITE_CHAR_UUID, CMD_QUERY_STATUS),
-        (WRITE_CHAR_UUID, CMD_DEVICE_INFO),
         (WRITE_CHAR_UUID, CMD_QUERY_DEVICE_SETTINGS),
         (SEND_BRUSH_CMD_UUID, CMD_QUERY_RUNNING_DATA_T1),
     ),
@@ -128,7 +126,6 @@ LEGACY = DeviceProtocol(
     notify_chars=(READ_NOTIFY_CHAR_UUID,),
     query_commands=(
         (WRITE_CHAR_UUID, CMD_QUERY_STATUS),  # 0303 – state + battery (byte 3)
-        (WRITE_CHAR_UUID, CMD_DEVICE_INFO),  # 0202 – device info ACK
         (WRITE_CHAR_UUID, CMD_QUERY_DEVICE_SETTINGS),  # 0302 – brush-head counter
         (SEND_BRUSH_CMD_UUID, CMD_QUERY_RUNNING_DATA_T1),  # 0307 via fbb89 – session data
     ),
@@ -148,7 +145,6 @@ UNKNOWN = DeviceProtocol(
     ),
     query_commands=(
         (WRITE_CHAR_UUID, CMD_QUERY_STATUS),
-        (WRITE_CHAR_UUID, CMD_DEVICE_INFO),
         (WRITE_CHAR_UUID, CMD_QUERY_DEVICE_SETTINGS),
         (WRITE_CHAR_UUID, CMD_QUERY_RUNNING_DATA),
         (SEND_BRUSH_CMD_UUID, CMD_QUERY_RUNNING_DATA_T1),
@@ -207,7 +203,7 @@ _MODEL_MAP: dict[str, DeviceProtocol] = {
     # ------------------------------------------------------------------
     # Type-Z1 – Oclean Z1 / OCLEANY5
     # APK handler: C3350f mode=1
-    # 0303/0202/0302 via fbb85; 0307 via fbb89; notify on fbb86+fbb90.
+    # 0303/0302 via fbb85; 0307 via fbb89; notify on fbb86+fbb90.
     # ------------------------------------------------------------------
     "OCLEANY5": TYPE_Z1,  # Oclean Z1 – confirmed (issue #69, 2026-03-23)
     # ------------------------------------------------------------------
@@ -230,7 +226,7 @@ _MODEL_MAP: dict[str, DeviceProtocol] = {
     # ------------------------------------------------------------------
     # Oclean SE / OCLEANY2 – APK handler C3391z0 (DeviceType OCLEAN_SE).
     # Despite being an older Dialog-era class, its GATT usage is exactly the
-    # TYPE1 profile: 0303 / 0202 / 0302 / 030201 and the time calibration all
+    # TYPE1 profile: 0303 / 030201 and the time calibration all
     # go to OCLEAN_WRITE_INFO_UUID (fbb85), and the session query goes to
     # OCLEAN_SEND_BRUSH_CMD_UUID (fbb89).
     #

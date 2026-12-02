@@ -2800,7 +2800,7 @@ class TestStandaloneWrites:
 class TestTypeZ1Protocol:
     """Verify Type-Z1 (Oclean Z1 / OCLEANY5) hybrid command routing.
 
-    Type-Z1 routes 0303/0202/0302 via fbb85 (WRITE_CHAR_UUID) and 0307 via
+    Type-Z1 routes 0303/0302 via fbb85 (WRITE_CHAR_UUID) and 0307 via
     fbb89 (SEND_BRUSH_CMD_UUID).  Time calibration uses the 0201 + 8-byte
     datetime format (same as TYPE1, because uses_t1_calibration=True).
     Standalone writes (area_remind, brush_head_max_days) use fbb85 as write_char.
@@ -2810,7 +2810,7 @@ class TestTypeZ1Protocol:
     async def test_query_commands_hybrid_routing(self):
         """Each query command must be sent to the characteristic declared in TYPE_Z1."""
         from custom_components.oclean_ble.const import (
-            CMD_DEVICE_INFO,
+            CMD_CLEAR_RUNNING_DATA,
             CMD_QUERY_DEVICE_SETTINGS,
             CMD_QUERY_RUNNING_DATA_T1,
             CMD_QUERY_STATUS,
@@ -2829,9 +2829,10 @@ class TestTypeZ1Protocol:
         await coord._send_query_commands(client, event)
 
         calls = {(args[0][0], args[0][1]): True for args in client.write_gatt_char.call_args_list}
-        # 0303, 0202, 0302 must go via fbb85
+        # 0303, 0302 must go via fbb85
         assert (WRITE_CHAR_UUID, CMD_QUERY_STATUS) in calls
-        assert (WRITE_CHAR_UUID, CMD_DEVICE_INFO) in calls
+        # 0202 = clearRunningDate, must never be sent (issue #155)
+        assert (WRITE_CHAR_UUID, CMD_CLEAR_RUNNING_DATA) not in calls
         assert (WRITE_CHAR_UUID, CMD_QUERY_DEVICE_SETTINGS) in calls
         # 0307 must go via fbb89
         assert (SEND_BRUSH_CMD_UUID, CMD_QUERY_RUNNING_DATA_T1) in calls

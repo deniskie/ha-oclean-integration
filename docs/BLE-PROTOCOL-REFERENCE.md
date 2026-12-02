@@ -99,7 +99,7 @@ Responses arrive as GATT notifications on the **Read/Notify Characteristic**:
 |--------------------|----------|--------------|---------|
 | `03 03` | `RESP_STATE` | `CMD_QUERY_STATUS` | Device status |
 | `03 08` | `RESP_INFO` | `CMD_QUERY_RUNNING_DATA` | Brush session data |
-| `02 02` | `RESP_DEVICE_INFO` | `CMD_DEVICE_INFO` | ACK "OK" |
+| `02 02` | `RESP_DEVICE_INFO` | `CMD_CLEAR_RUNNING_DATA` | ACK "OK" (records deleted) |
 | `02 0F` | – | `CMD_CLEAR_BRUSH_HEAD` | ACK |
 | `09 ED` | – | Device push | STATE type (push notifications) |
 | `03 07` | – | Device push | INFO type (push notifications) |
@@ -137,7 +137,7 @@ cmd = bytes.fromhex("020E") + struct.pack(">I", int(time.time()))
 
 | Hex | Function | Payload | Response Marker | Source |
 |-----|----------|---------|-----------------|--------|
-| `0202` | Device information (simple) | – | `0202 4F 4B` (ACK) | `mo5310r0` |
+| `0202` | **Clear stored sessions** (`clearRunningDate`) – never send while polling | – | `0202 4F 4B` (ACK) | `mo5310r0` / 4.0.8 `s0` |
 | `030201` | Device information (detailed, 34 bytes) | – | `0302 ...` | `mo5301W0` |
 | `0303` | **Device status** | – | `0303 ...` | `mo5295Q0` |
 | `0307` | Firmware version / device data (INFO type) | – | `0307 ...` | `mo5364I0` |
@@ -460,7 +460,7 @@ Triggered via `ChangeType.K3GUIDE` (value 8) in the SDK event dispatcher.
 
 ### 6.3 `0302` Device Info Response (34+ bytes)
 
-Response to `CMD_DEVICE_INFO` (`030201`). Contains full device configuration.
+Response to `CMD_QUERY_DEVICE_SETTINGS` (`030201`). Contains full device configuration.
 Source: `C3367n0.java:761–824` (fully analyzed).
 
 ```
@@ -713,13 +713,12 @@ Area-remind command: 0209 + 1 byte (same as all C3350f modes). Brush-head-max-da
 1. BLE Connect (establish_connection, max 3 attempts)
 2. await asyncio.sleep(2.0)              ← GATT cache warmup for proxy backends
 3. WRITE 0201 + 8-byte datetime          ← Time calibration (mo5292L format, same as Type-1)
-4. start_notify fbb86 (READ_NOTIFY_CHAR) ← For 0303/0202/0302 responses
+4. start_notify fbb86 (READ_NOTIFY_CHAR) ← For 0303/0302 responses
 5. start_notify fbb90 (RECEIVE_BRUSH)    ← For 0307 session data
    ⚠ fbb89 (SEND_BRUSH_CMD): WRITE-only, cannot subscribe ("Operation not supported")
 6. WRITE 0303 → fbb85                    ← Device status
    Device → fbb86: 0303 response
-7. WRITE 0202 → fbb85                    ← Device info
-   Device → fbb86: 0202 response
+7. (0202 is NOT sent – it is clearRunningDate and would delete the sessions)
 8. WRITE 0302 → fbb85                    ← Device settings (brush-head counters)
    Device → fbb86: 0302 response
 9. WRITE 0307 → fbb89                    ← Request brush sessions

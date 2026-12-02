@@ -95,12 +95,12 @@ class TestReal0303StateResponse:
 
 
 # ===========================================================================
-# Real 0202 device-info ACK  (reply to CMD_DEVICE_INFO 0x0202)
+# Real 0202 "OK" ACK  (reply to CMD_CLEAR_RUNNING_DATA 0x0202)
 # ===========================================================================
 
 
 class TestReal0202DeviceInfoAck:
-    """CMD_DEVICE_INFO reply is just an "OK" acknowledge, no sensor data."""
+    """CMD_CLEAR_RUNNING_DATA reply is just an "OK" acknowledge, no sensor data."""
 
     # Full notification:  02 02 4f 4b   (= "0202 OK")
     RAW_ACK = bytes.fromhex("02024f4b")

@@ -130,7 +130,7 @@ class TestType1Profile:
         assert char == SEND_BRUSH_CMD_UUID
 
     def test_non_session_queries_sent_to_write_char(self):
-        """APK 4.0.4 (C3385w0/C3352g) and 4.0.8 (g/i, g/e): 0303, 0202 and 030201
+        """APK 4.0.4 (C3385w0/C3352g) and 4.0.8 (g/i, g/e): 0303 and 030201
         go to fbb85; only 0307 goes to fbb89. Logs confirm: 0303 sent to fbb89
         never produced a STATE response, 0303 sent to fbb85 always did."""
         for char, cmd in TYPE1.query_commands:
@@ -163,13 +163,12 @@ class TestLegacyProfile:
         assert LEGACY.notify_chars == (READ_NOTIFY_CHAR_UUID,)
 
     def test_sends_all_legacy_commands(self):
-        """LEGACY sends status, device info, settings, and 0307 session query.
+        """LEGACY sends status, settings, and 0307 session query.
 
         APK C3385w0_fallback (mode=0, S0 case=0) confirms OCLEANA1 uses
         0307 via fbb89 for session data, same as TYPE1.
         """
         from custom_components.oclean_ble.const import (
-            CMD_DEVICE_INFO,
             CMD_QUERY_DEVICE_SETTINGS,
             CMD_QUERY_RUNNING_DATA_T1,
             SEND_BRUSH_CMD_UUID,
@@ -178,7 +177,6 @@ class TestLegacyProfile:
 
         chars_and_cmds = list(LEGACY.query_commands)
         assert (WRITE_CHAR_UUID, CMD_QUERY_STATUS) in chars_and_cmds
-        assert (WRITE_CHAR_UUID, CMD_DEVICE_INFO) in chars_and_cmds
         assert (WRITE_CHAR_UUID, CMD_QUERY_DEVICE_SETTINGS) in chars_and_cmds
         assert (SEND_BRUSH_CMD_UUID, CMD_QUERY_RUNNING_DATA_T1) in chars_and_cmds
 
@@ -310,3 +308,24 @@ class TestNewlyMappedModelIds:
         # OCLEANY2+ is a different handler (C3352g mode=2) and was not part of
         # the report; it must keep falling back rather than claim support.
         assert is_known_model("OCLEANY2+") is False
+
+
+# ===========================================================================
+# 0202 = clearRunningDate – must never be polled (issue #155)
+# ===========================================================================
+
+
+class TestNoClearRunningDataInPoll:
+    """APK 4.0.8: 0202 is OcleanBleManager.clearRunningDate() -> g.d.s0() on every
+    BLE handler. Sending it before 0307 deletes the stored sessions, so the brush
+    always reports zero records. No poll profile may contain it."""
+
+    def test_no_profile_sends_0202(self):
+        from custom_components.oclean_ble import protocol
+        from custom_components.oclean_ble.const import CMD_CLEAR_RUNNING_DATA
+
+        profiles = [v for v in vars(protocol).values() if isinstance(v, protocol.DeviceProtocol)]
+        assert len(profiles) >= 5
+        for prof in profiles:
+            cmds = [cmd for _, cmd in prof.query_commands]
+            assert not any(cmd[:2] == CMD_CLEAR_RUNNING_DATA for cmd in cmds), prof.name
