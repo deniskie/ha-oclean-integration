@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.5.1] – 2026-12-02
+
+### Fixes
+
+- **Brush sessions are no longer deleted on every poll (issue #155).** Every poll sent the `0202` command, which we took for a "device info" query. In the official app it is `clearRunningDate`: it deletes the sessions stored on the brush and is only used once while pairing. Up to v1.4.x it went to a characteristic where most brushes ignored it. v1.5.0 (PR #173) sent it to the correct one, so it deleted the stored sessions right before the session query. The brush then always reported zero sessions. `0202` is no longer sent at all. **If you run v1.5.0, update now.** Sessions already deleted by v1.5.0 cannot be recovered.
+
 ## [v1.5.0] – 2026-12-02
 
 ### New Features

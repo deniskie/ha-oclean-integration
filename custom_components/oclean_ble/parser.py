@@ -1221,7 +1221,7 @@ def _parse_k3guide_response(payload: bytes) -> dict[str, Any]:
 
 
 def _handle_device_info_ack(payload: bytes) -> dict[str, Any]:
-    """Handle 0202 device-info ACK (no sensor data payload)."""
+    """Handle the 0202 "OK" ACK (clearRunningDate reply; no sensor data payload)."""
     _LOGGER.debug("Oclean device-info ACK: %s", payload.hex())
     return {}
 

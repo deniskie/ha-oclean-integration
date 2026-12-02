@@ -47,8 +47,8 @@ BLE Device
             ├─ _read_device_info_service() → BLE DIS (model/fw/hw, cached 24 h)
             ├─ _subscribe_notifications()  → up to 4 GATT notify characteristics (per DeviceProtocol.notify_chars)
             ├─ _send_query_commands()      → CMD sequence from DeviceProtocol.query_commands
-            │                                TYPE1: 0303/0202/0302 via fbb85, only 0307 via fbb89
-            │                                TYPE0: 0303/0202/0302/0308 all via fbb85 (WRITE_CHAR_UUID)
+            │                                TYPE1: 0303/0302 via fbb85, only 0307 via fbb89
+            │                                TYPE0: 0303/0302/0308 all via fbb85 (WRITE_CHAR_UUID)
             ├─ _paginate_sessions()        → CMD 0309 via fbb85 until no new sessions (TYPE0 only)
             └─ _read_battery_and_unsubscribe()
                   → notification_handler() calls parse_notification()
@@ -56,7 +56,7 @@ BLE Device
                             ├─ 0303 → _parse_state_response()
                             ├─ 0307 → _parse_info_t1_response()   (Type-1 / Oclean X family)
                             ├─ 0308 → _parse_info_response()      (Type-0; auto-detects extended vs. simple binary format)
-                            ├─ 0202 → _handle_device_info_ack()
+                            ├─ 0202 → _handle_device_info_ack()  (only an "OK"; 0202 is never sent, see below)
                             ├─ 0000 → _parse_score_t1_response()  (Type-1 enrichment: score push after session)
                             ├─ 2604 → _parse_brush_areas_t1_response() (Type-1 enrichment: per-tooth areas)
                             └─ 0340 → _parse_k3guide_response()   (K3-series real-time guidance)
@@ -148,7 +148,11 @@ grep -c "DIS read" oclean_ble.log
 
 **Unknown-model fallback (`protocol_for_model`).** An absent model ID (None/empty, pre-DIS) → `UNKNOWN` (discovery profile; DIS is re-read each poll). A *present but unmapped* model ID → `TYPE1` (every modern Oclean brush uses the TYPE1 stack), so new devices poll out of the box. A WARNING still logs the unrecognised ID asking the user to report it (that is how OCLEANX20/V1a/Y3PB were discovered). `is_known_model()` gates *write* features that need per-model data: the brush-scheme select is offered only for explicitly mapped models, never for the TYPE1 fallback (we won't guess a device's scheme list).
 
-**All TYPE1 devices** send `0303`/`0202`/`030201` via `fbb85` (`WRITE_CHAR_UUID`) and only `0307` via `fbb89` (`SEND_BRUSH_CMD_UUID`) — confirmed in APK 4.0.4 and 4.0.8. Between bef5be21 (2026-03) and the fix (2026-12) all four went to fbb89; in every log from that period 0303/0302 never got a response (STATE/battery came only via 0x2A19). Time calibration for TYPE1 is `0201` + 8-byte datetime, not `020E`. Responses arrive as notifications on `fbb90` (`RECEIVE_BRUSH_UUID`) or `fbb86` (`READ_NOTIFY_CHAR_UUID`). The `write_char` field on `DeviceProtocol` controls which characteristic is used for one-off standalone writes (area_remind, brush_head_max_days, reset_brush_head, time calibration, brush scheme). For TYPE1, standalone writes use `fbb85` (`WRITE_CHAR_UUID`) — confirmed via APK `C3385w0_fallback.java` (the TYPE1 handler); only `0307` poll queries use `fbb89`. Note: `C3376s.java` in the APK sources is the handler for **WiFi-only devices** (model IDs 0005/0006/000D) and must not be used as a reference for TYPE1 BLE behavior.
+**All TYPE1 devices** send `0303`/`030201` via `fbb85` (`WRITE_CHAR_UUID`) and only `0307` via `fbb89` (`SEND_BRUSH_CMD_UUID`) — confirmed in APK 4.0.4 and 4.0.8. Between bef5be21 (2026-03) and the fix (2026-12) all four went to fbb89; in every log from that period 0303/0302 never got a response (STATE/battery came only via 0x2A19). Time calibration for TYPE1 is `0201` + 8-byte datetime, not `020E`. Responses arrive as notifications on `fbb90` (`RECEIVE_BRUSH_UUID`) or `fbb86` (`READ_NOTIFY_CHAR_UUID`). The `write_char` field on `DeviceProtocol` controls which characteristic is used for one-off standalone writes (area_remind, brush_head_max_days, reset_brush_head, time calibration, brush scheme). For TYPE1, standalone writes use `fbb85` (`WRITE_CHAR_UUID`) — confirmed via APK `C3385w0_fallback.java` (the TYPE1 handler); only `0307` poll queries use `fbb89`. Note: `C3376s.java` in the APK sources is the handler for **WiFi-only devices** (model IDs 0005/0006/000D) and must not be used as a reference for TYPE1 BLE behavior.
+
+**`0202` is `clearRunningDate` — never send it (issue #155, v1.5.1).** APK 4.0.8: `OcleanBleManager.clearRunningDate()` → `g.d.s0()` → `0202` on fbb85, identical in every BLE handler (`g/e`, `g/f`, `g/g`, `g/i`). The brush deletes its stored sessions and answers `0202 OK`; the app only sends it once while pairing (queue item 19 in `page/device/b.java`). It used to be in every poll profile as a supposed "device info" query. While it went to fbb89 it was ignored; #173 (v1.5.0) moved it to fbb85, where it wiped the sessions right before `0307`, so the brush always reported `count=0`. The constant is now `CMD_CLEAR_RUNNING_DATA` and a test forbids it in any `query_commands`.
+
+**App device-type detection:** the app resolves the type from bytes 2-3 of the DIS hardware revision when it starts with `HH` (e.g. `HH 00 03 00 04` → `"0003"` → `OCLEAN_0003`, handler `g/g.java`), *before* the model string. OCLEANY3PB is such a device. `g/g` uses the same `0307` → `*B#` → 42-byte record flow as the Y3P.
 
 **OCLEANY3M / OCLEANY3**: Both use `parse_t1_c3385w0_record` for the reassembled `*B#` record. **Score and per-zone tooth areas are inline in that record** (score = byte 33, areas = gestureArray bytes 23-30, time-per-zone). The `0000`/`2604` enrichment pushes on fbb90 are additional/optional — they were never the only source of areas. In inline mode (no new sessions) the 13-byte truncated record omits score and gestureArray; enrichment pushes may or may not follow depending on firmware.
 

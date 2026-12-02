@@ -46,7 +46,12 @@ CHANGE_INFO_UUID = "6c290d2e-1c03-aca1-ab48-a9b908bae79e"  # Notify (Type 0 only
 # BLE Commands (hex bytes)
 # Source: C3335a.java / C3340b1.java
 CMD_QUERY_STATUS = bytes.fromhex("0303")  # mo5295Q0 – all types
-CMD_DEVICE_INFO = bytes.fromhex("0202")  # mo5310r0 – all types
+# 0202 is NOT a query: it is the APK's clearRunningDate() (g.d.s0() in 4.0.8,
+# identical on every BLE handler: g/e, g/f, g/g, g/i). The brush deletes its
+# stored, not-yet-synced sessions and replies "0202 OK". The app only sends it
+# once while pairing. It must never be part of a poll – sending it before 0307
+# made the brush always report zero records (issue #155). Kept for reference only.
+CMD_CLEAR_RUNNING_DATA = bytes.fromhex("0202")  # DO NOT SEND during polling
 CMD_CALIBRATE_TIME_PREFIX = bytes.fromhex("020E")  # mo5289B Type 0: + 4-byte BE unix timestamp
 CMD_CALIBRATE_TIME_T1_PREFIX = bytes.fromhex("0201")  # mo5292L Type 1 (C3352g): + 8-byte datetime payload
 CMD_QUERY_RUNNING_DATA = bytes.fromhex("0308")  # mo5299S0 Type 0 / C3340b1 – fetch brush records
@@ -61,12 +66,12 @@ CMD_QUERY_DEVICE_SETTINGS = bytes.fromhex(
 # Observed on Oclean X: the device echoes the command prefix as the response type.
 # CMD_QUERY_STATUS (0303) → response starts with 0303
 # CMD_QUERY_RUNNING_DATA (0308) → response starts with 0308
-# CMD_DEVICE_INFO (0202) → response is "0202 4F 4B" (= "OK", just an ACK)
+# CMD_CLEAR_RUNNING_DATA (0202) → response is "0202 4F 4B" (= "OK", records deleted)
 RESP_STATE = bytes.fromhex("0303")  # Response to CMD_QUERY_STATUS – device status
 RESP_DEVICE_SETTINGS = bytes.fromhex("0302")  # Device-Info notification – settings + brush head counters
 RESP_INFO = bytes.fromhex("0308")  # Response to CMD_QUERY_RUNNING_DATA – brush records (Type 0)
 RESP_INFO_T1 = bytes.fromhex("0307")  # Response to CMD_QUERY_RUNNING_DATA_T1 – brush records (Type 1, Oclean X)
-RESP_DEVICE_INFO = bytes.fromhex("0202")  # Response to CMD_DEVICE_INFO – "OK" acknowledge
+RESP_DEVICE_INFO = bytes.fromhex("0202")  # Response to CMD_CLEAR_RUNNING_DATA – "OK" acknowledge
 RESP_DEVICE_SETTINGS = bytes.fromhex("0302")  # Response to CMD_QUERY_DEVICE_SETTINGS – device settings payload
 RESP_K3GUIDE = bytes.fromhex("0340")  # Real-time zone guidance during brushing (K3 devices)
 RESP_EXTENDED_T1 = bytes.fromhex("0314")  # Response to CMD_QUERY_EXTENDED_DATA_T1 (score candidate)
