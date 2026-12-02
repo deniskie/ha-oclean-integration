@@ -502,9 +502,12 @@ class TestDeviceSettingsReassembly:
     def test_record_parsed_from_two_fragments(self):
         collected = _feed(_v1a_coordinator(), _V1A_0302_A, _V1A_0302_B)
         assert collected[DATA_BRUSH_MODE] == 3
+        # APK g/e.java:600-649: 27-28 headUsedDays, 29-30 headUsedTimes,
+        # 31 deviceLanguage (the constant 8 seen on a real OCLEANV1a).
         assert collected[DATA_BRUSH_HEAD_DAYS] == 90
         assert collected[DATA_BRUSH_HEAD_USAGE] == 0
         assert DATA_BATTERY not in collected
+        assert collected["area_remind"] is True
 
     def test_first_fragment_alone_sets_nothing(self):
         # The old per-packet parse read the '#' (0x23) as battery 35 %;
@@ -521,6 +524,38 @@ _V1A_PROBE = {
         "running_data_t1": {"payload": "0307", "answered": True, "answered_on": ["fbb89", "fbb85"]},
     },
 }
+
+
+class TestV1aRealSession:
+    """Frames from a real OCLEANV1a poll right after a brushing session (time made up)."""
+
+    def test_inline_session_reports_scheduled_length_only(self):
+        from custom_components.oclean_ble.const import DATA_LAST_BRUSH_DURATION_SCHEDULED
+
+        collected = _feed(_v1a_coordinator(), bytes.fromhex("03072a42230000000000521a0a020b09320300c8"))
+        assert collected[DATA_LAST_BRUSH_DURATION_SCHEDULED] == 200
+        assert "last_brush_duration" not in collected
+
+    def test_bytes_27_28_are_head_used_days(self):
+        # Observed 90 -> 91 on a real OCLEANV1a around one session. APK 4.0.8
+        # (g/e.java:600-649) names bytes 27-28 headUsedDays, so it is read as days.
+        before = _feed(_v1a_coordinator(), _V1A_0302_A, _V1A_0302_B)
+        after_b = _V1A_0302_B[:13] + bytes.fromhex("005b") + _V1A_0302_B[15:]  # bytes 27-28 of the record
+        after = _feed(_v1a_coordinator(), _V1A_0302_A, after_b)
+        assert after[DATA_BRUSH_HEAD_DAYS] == before[DATA_BRUSH_HEAD_DAYS] + 1
+
+    async def test_new_inline_session_clears_previous_real_duration(self):
+        coord = _v1a_coordinator()
+        coord._dis_last_read_ts = 9e18
+        coord._last_raw.update({DATA_LAST_BRUSH_TIME: 1, "last_brush_duration": 95})
+        client = (
+            OcleanDeviceSimulator()
+            .on_command(bytes.fromhex("0307"), bytes.fromhex("03072a42230000000000521a0a020b09320300c8"))
+            .build_client()
+        )
+        result = await run_poll(coord, client)
+        assert result["last_brush_duration_scheduled"] == 200
+        assert result.get("last_brush_duration") is None
 
 
 class TestProbeDrivenRouting:
