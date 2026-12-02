@@ -6,6 +6,7 @@ Every scenario runs the real coordinator poll; only the BLE stack is replaced.
 from __future__ import annotations
 
 import dataclasses
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -14,6 +15,7 @@ from custom_components.oclean_ble.const import (
     DATA_BATTERY,
     DATA_BRUSH_HEAD_DAYS,
     DATA_BRUSH_HEAD_USAGE,
+    DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
     DATA_MODEL_ID,
     READ_NOTIFY_CHAR_UUID,
@@ -85,21 +87,42 @@ async def test_y3pb_sends_app_identical_sequence():  # issue #155, APK 4.0.8 g/g
     assert sent.index("0201") < sent.index("0213")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="#155: OCLEANY3PB loses its clock between connections (2026-12-02 08:59); "
-    "whether 0213 02 (v1.5.2) keeps it is unconfirmed, so the fake does not model a fix",
-)
-async def test_y3pb_session_after_calibration_imports_with_correct_date():  # issue #155
+async def test_y3pb_session_after_calibration_imports_with_poll_time():  # issue #155
+    """The Y3PB stores month=0 despite 0201: the poll time stands in for the date."""
     b = fake("OCLEANY3PB")
     coord = make_known_coordinator("OCLEANY3PB")
     await run_fake_poll(coord, b)  # calibrates via 0201, then disconnects
-    s = b.brush(duration=180, score=66)
+    b.brush(duration=180, score=66)
+    before = int(time.time())
     r = await run_fake_poll(coord, b)
-    assert times(r) == [int(s.when.timestamp())]
+    assert len(r.imported) == 1
+    assert before <= r.imported[0][DATA_LAST_BRUSH_TIME] <= int(time.time())
+    assert r.imported[0][DATA_LAST_BRUSH_SCORE] == 66
+    assert r.data[DATA_LAST_BRUSH_TIME] == r.imported[0][DATA_LAST_BRUSH_TIME]
+
+
+async def test_y3pb_undated_session_is_imported_once():  # issue #155
+    b = fake("OCLEANY3PB")
+    coord = make_known_coordinator("OCLEANY3PB")
+    await run_fake_poll(coord, b)
+    b.brush(duration=180)
+    assert len((await run_fake_poll(coord, b)).imported) == 1
+    assert (await run_fake_poll(coord, b)).imported == []  # the brush keeps the record
+
+
+async def test_y3pb_two_undated_sessions_between_polls_keep_their_order():  # issue #155
+    b = fake("OCLEANY3PB")
+    coord = make_known_coordinator("OCLEANY3PB")
+    await run_fake_poll(coord, b)
+    b.brush(duration=120, score=50)
+    b.brush(duration=180, score=80)
+    r = await run_fake_poll(coord, b)
+    assert [s[DATA_LAST_BRUSH_SCORE] for s in r.imported] == [50, 80]
+    assert times(r)[0] < times(r)[1]
 
 
 async def test_session_brushed_before_calibration_is_not_imported():  # Review Focus 5, issue #155
+    """Undated records already on the brush at the first poll have no known time."""
     b = fake("OCLEANY3PB")
     b.brush(duration=180)  # stored with month/day 0
     r = await run_fake_poll(make_known_coordinator("OCLEANY3PB"), b)

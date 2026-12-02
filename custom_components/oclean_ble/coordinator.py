@@ -80,6 +80,7 @@ from .const import (
     DATA_MODEL_ID,
     DATA_OVER_PRESSURE,
     DATA_SW_VERSION,
+    DATA_UNDATED_RECORD_ID,
     DIS_HW_REV_UUID,
     DIS_MODEL_UUID,
     DIS_SW_REV_UUID,
@@ -91,6 +92,7 @@ from .const import (
     RESP_DEVICE_SETTINGS,
     SCHEMES_BY_MODEL,
     STORAGE_VERSION,
+    UNDATED_RECORD_IDS_MAX,
     WRITE_CHAR_UUID,
 )
 from .models import OcleanDeviceData
@@ -544,6 +546,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # last_session_ts is reset on load so the device's backlog is re-imported
         # into statistics without being counted again (issue #172).
         self._new_session_baseline_ts: int = 0
+        # Fingerprints of undated (month=0) records already seen (issue #155).
+        # None = never polled with this store: the records found on the first poll
+        # are taken as already known, since their time cannot be told.
+        self._undated_record_ids: list[str] | None = None
         self._store_loaded: bool = False
 
         # User-controlled device settings (write-only; state persisted locally).
@@ -1093,6 +1099,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self._daily_brush_seconds = stored.get("daily_brush_seconds", 0)
             self._brush_head_sw_count = stored.get("brush_head_sw_count", 0)
             self._active_scheme_pnum = stored.get("active_scheme_pnum")
+            self._undated_record_ids = stored.get("undated_record_ids")
             if last_session:
                 self._last_raw.update(last_session)
             self._log.debug(
@@ -1145,6 +1152,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 "daily_brush_seconds": self._daily_brush_seconds,
                 "brush_head_sw_count": self._brush_head_sw_count,
                 "active_scheme_pnum": self._active_scheme_pnum,
+                "undated_record_ids": self._undated_record_ids,
                 "last_session": last_session,
             }
         )
@@ -1302,16 +1310,18 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         await asyncio.sleep(BLE_POST_CONNECT_DELAY)
 
         all_sessions: list[dict[str, Any]] = []
+        undated_sessions: list[dict[str, Any]] = []
         seen_ts: set[int] = set()
         session_received = asyncio.Event()
         reply_received = asyncio.Event()
         handler, flush_pending = self._make_notification_handler(
-            collected, all_sessions, seen_ts, session_received, reply_received
+            collected, all_sessions, seen_ts, session_received, reply_received, undated_sessions
         )
 
         await self._run_ble_queries(
             client, collected, all_sessions, session_received, handler, flush_pending, reply_received
         )
+        self._date_undated_sessions(undated_sessions, all_sessions, collected)
         # Drop sessions dated in the future BEFORE enrichment is merged into the
         # newest session: a mis-parsed record must never become the "newest"
         # session, or it swallows the score/areas pushes, poisons last_session_ts
@@ -1327,6 +1337,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         seen_ts: set[int],
         session_received: asyncio.Event,
         reply_received: asyncio.Event | None = None,
+        undated_sessions: list[dict[str, Any]] | None = None,
     ) -> tuple[Callable[[Any, bytearray], None], Callable[[], None]]:
         """Return a (handler, flush_pending) pair for BLE notification processing.
 
@@ -1389,6 +1400,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         def _accept(parsed: dict[str, Any]) -> None:
             """Merge one parsed dict into collected/all_sessions (shared logic)."""
             if not parsed:
+                return
+            undated_id = parsed.get(DATA_UNDATED_RECORD_ID)
+            if undated_id is not None:
+                # month=0 record (issue #155): dated after the poll, never merged
+                # into collected here (it has no timestamp to compare).
+                if undated_sessions is not None and all(
+                    s[DATA_UNDATED_RECORD_ID] != undated_id for s in undated_sessions
+                ):
+                    undated_sessions.append(dict(parsed))
+                session_received.set()
                 return
             incoming_ts = parsed.get(DATA_LAST_BRUSH_TIME)
             # Only update collected when the incoming data is strictly newer than
@@ -1804,6 +1825,53 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     )
             except Exception as err:  # noqa: BLE001
                 self._log.debug("device registry update skipped: %s", err)
+
+    def _date_undated_sessions(
+        self,
+        undated: list[dict[str, Any]],
+        all_sessions: list[dict[str, Any]],
+        collected: dict[str, Any],
+        now: float | None = None,
+    ) -> None:
+        """Date month=0 records with the poll time and add the new ones (issue #155).
+
+        OCLEANY3PB stores sessions with month=0 although 0201 sets its clock, so
+        a record carries no usable time. A record not seen before was brushed
+        since the previous poll, so the poll time is at most one poll interval
+        off. Records are told apart by their fingerprint, since the brush sends
+        all of them again on every poll. On the first poll with this store every
+        record on the brush is taken as known: its time cannot be told.
+        """
+        ids = [s[DATA_UNDATED_RECORD_ID] for s in undated]
+        if self._undated_record_ids is None:
+            self._undated_record_ids = ids[-UNDATED_RECORD_IDS_MAX:]
+            if ids:
+                self._log.info(
+                    "%d session(s) without date already on the brush; not imported, their time is unknown (issue #155)",
+                    len(ids),
+                )
+            return
+        known = set(self._undated_record_ids)
+        new = [s for s in undated if s[DATA_UNDATED_RECORD_ID] not in known]
+        if not new:
+            return
+        poll_ts = int(time.time() if now is None else now)
+        for i, session in enumerate(new):
+            record_id = session.pop(DATA_UNDATED_RECORD_ID)
+            # Oldest first, one second apart, so every session keeps its own timestamp.
+            session[DATA_LAST_BRUSH_TIME] = poll_ts - (len(new) - 1 - i)
+            all_sessions.append(session)
+            self._undated_record_ids.append(record_id)
+            self._log.info(
+                "session without date (month=0) dated with poll time %d: duration=%s score=%s",
+                session[DATA_LAST_BRUSH_TIME],
+                session.get(DATA_LAST_BRUSH_DURATION, "n/a"),
+                session.get(DATA_LAST_BRUSH_SCORE, "n/a"),
+            )
+        del self._undated_record_ids[:-UNDATED_RECORD_IDS_MAX]
+        newest = new[-1]
+        if newest[DATA_LAST_BRUSH_TIME] > collected.get(DATA_LAST_BRUSH_TIME, 0):
+            collected.update(newest)
 
     def _drop_future_sessions(
         self, all_sessions: list[dict[str, Any]], collected: dict[str, Any]

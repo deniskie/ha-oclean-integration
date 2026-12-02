@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import calendar
 import datetime
+import hashlib
 import json
 import logging
 import time
@@ -33,6 +34,7 @@ from .const import (
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
     DATA_OVER_PRESSURE,
+    DATA_UNDATED_RECORD_ID,
     RESP_BRUSH_AREAS_T1,
     RESP_BRUSH_AREAS_Y3P,
     RESP_DEVICE_INFO,
@@ -952,6 +954,16 @@ def parse_t1_c3352g_record(
         return {}
 
 
+def undated_record_id(record: bytes) -> str:
+    """Stable fingerprint of a 42-byte session record (issue #155).
+
+    The brush keeps its records, so an undated record is sent again on every
+    poll; the fingerprint tells already-imported records apart from new ones.
+    Bytes 0-5 hold a device counter that differs between sessions.
+    """
+    return hashlib.sha256(bytes(record[:T1_C3352G_RECORD_SIZE])).hexdigest()[:16]
+
+
 def parse_y3p_stream_record(
     record: bytes,
     coverage_norm_threshold: int = AREA_COVERAGE_NORM_THRESHOLD,
@@ -968,7 +980,8 @@ def parse_y3p_stream_record(
 
     Byte layout (confirmed 2026-03-15 from log analysis of issue #49, sw=1.0.0.41):
       byte  0:   0x00 – no year encoded
-      byte  1:   month (1-12)
+      byte  1:   month (1-12); 0 = no date (OCLEANY3PB, issue #155): the result
+                 then has DATA_UNDATED_RECORD_ID instead of DATA_LAST_BRUSH_TIME
       byte  2:   day   (1-31)
       byte  3:   hour  (0-23)
       byte  4:   minute (0-59)
@@ -988,23 +1001,27 @@ def parse_y3p_stream_record(
         minute = record[4]
         second = record[5]
 
+        result: dict[str, Any]
         if month == 0:
+            # OCLEANY3PB stores sessions with month=0 although 0201 set its clock
+            # (issue #155); the app files them as error records (og.b.a). Keep the
+            # metrics and a fingerprint; the coordinator dates the record.
             _LOGGER.debug(
-                "Oclean Y3P stream record: device clock not synced (month=0), "
-                "sync via the Oclean app to fix timestamps (raw: %s)",
+                "Oclean Y3P stream record: no date stored (month=0), coordinator assigns the poll time (raw: %s)",
                 record[:T1_C3352G_RECORD_SIZE].hex(),
             )
-            return {}
-
-        now = datetime.datetime.now()
-        year = now.year
-        device_dt = datetime.datetime(year, month, day, hour, minute, second)
-        if device_dt > now:
-            year -= 1
+            timestamp_s = 0
+            result = {DATA_UNDATED_RECORD_ID: undated_record_id(record)}
+        else:
+            now = datetime.datetime.now()
+            year = now.year
             device_dt = datetime.datetime(year, month, day, hour, minute, second)
+            if device_dt > now:
+                year -= 1
+                device_dt = datetime.datetime(year, month, day, hour, minute, second)
 
-        timestamp_s = int(time.mktime(device_dt.timetuple()))
-        result: dict[str, Any] = {DATA_LAST_BRUSH_TIME: timestamp_s}
+            timestamp_s = int(time.mktime(device_dt.timetuple()))
+            result = {DATA_LAST_BRUSH_TIME: timestamp_s}
 
         # bytes 7-8 = scheduled programme length, bytes 9-10 = real brushed time
         scheduled_s = (record[7] << 8) | record[8]

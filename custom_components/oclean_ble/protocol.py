@@ -284,7 +284,8 @@ def protocol_for_model(model_id: str | None) -> DeviceProtocol:
 #: running connection. APK 4.0.8 ``g/g.java`` (OCLEAN_0003) sends on every
 #: connection ``0201`` (calibrationTime -> B() -> L("")) and ``0213 02``
 #: (setBindingSuccess -> i0); it has no ``020E`` at all, so v1.5.1's extra
-#: ``020E`` was dropped. Whether ``0213 02`` keeps the clock is unconfirmed.
+#: ``020E`` was dropped. ``0213 02`` did not keep the clock (2026-12-02 log); such
+#: records are dated with the poll time instead (``_date_undated_sessions``).
 BINDING_CONFIRM_MODELS: frozenset[str] = frozenset({"OCLEANY3PB"})
 
 

@@ -17,6 +17,7 @@ from custom_components.oclean_ble.const import (
     DATA_LAST_BRUSH_PNUM,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
+    DATA_UNDATED_RECORD_ID,
     RESP_BRUSH_AREAS_T1,
     RESP_BRUSH_AREAS_Y3P,
     RESP_DEVICE_SETTINGS,
@@ -55,6 +56,7 @@ from custom_components.oclean_ble.parser import (
     parse_t1_c3352g_record,
     parse_t1_c3385w0_record,
     parse_y3p_stream_record,
+    undated_record_id,
 )
 
 # ---------------------------------------------------------------------------
@@ -2202,11 +2204,26 @@ class TestParseY3pStreamRecord:
         assert parse_y3p_stream_record(bytes(41)) == {}
         assert parse_y3p_stream_record(b"") == {}
 
-    def test_invalid_month_returns_empty(self):
-        """month=0 → datetime.datetime raises ValueError → returns {}."""
+    def test_month_zero_keeps_metrics_without_time(self):
+        """month=0 (OCLEANY3PB, #155): metrics plus a fingerprint, no timestamp."""
         record = bytearray(_make_y3p_record())
         record[1] = 0
-        assert parse_y3p_stream_record(bytes(record)) == {}
+        result = parse_y3p_stream_record(bytes(record))
+        assert "last_brush_time" not in result
+        assert result[DATA_UNDATED_RECORD_ID] == undated_record_id(bytes(record))
+        assert result["last_brush_duration"] > 0
+
+    def test_issue_155_undated_records_from_log(self):
+        """Two OCLEANY3PB records ~4.5 h apart whose bytes 0-5 differ by 17 s (#155)."""
+        rec_a = bytes.fromhex("00000200090e0200b400040a144600000000000000000000000000000000000000030300ffffffffff")
+        rec_a = rec_a.ljust(42, b"\xff")  # the log line lost one byte
+        rec_b = bytes.fromhex("00000200091f0200b4004b05144b0000000000000000000902151502000907000042030300ffffffffff")
+        a = parse_y3p_stream_record(rec_a)
+        b = parse_y3p_stream_record(rec_b)
+        assert a[DATA_UNDATED_RECORD_ID] != b[DATA_UNDATED_RECORD_ID]
+        assert a["last_brush_duration_scheduled"] == b["last_brush_duration_scheduled"] == 180
+        assert "last_brush_time" not in a
+        assert "last_brush_time" not in b
 
     def test_real_observed_bytes(self):
         """Decode a realistic 42-byte Y3P record from issue #49 log analysis.

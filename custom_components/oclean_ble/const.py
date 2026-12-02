@@ -119,6 +119,10 @@ DATA_LAST_BRUSH_DURATION = "last_brush_duration"
 DATA_LAST_BRUSH_DURATION_SCHEDULED = "last_brush_duration_scheduled"
 DATA_LAST_BRUSH_PRESSURE = "last_brush_pressure"
 DATA_LAST_BRUSH_TIME = "last_brush_time"
+# Fingerprint of a session record whose date the brush stored as month=0
+# (OCLEANY3PB, issue #155). Only lives between parser and coordinator; the
+# coordinator replaces it with the poll time as DATA_LAST_BRUSH_TIME.
+DATA_UNDATED_RECORD_ID = "undated_record_id"
 
 # BLE connection timeout in seconds
 BLE_CONNECT_TIMEOUT = 10
@@ -399,6 +403,9 @@ SCHEMES_BY_MODEL: dict[str, dict[int, tuple[str, list[tuple[int, int]]]]] = {
 
 # Persistent storage for session history
 STORAGE_VERSION = 1
+# Fingerprints of undated records kept in storage (issue #155). The brush keeps
+# its records, so each one comes back on every poll; this bounds the store.
+UNDATED_RECORD_IDS_MAX = 200
 
 # Max number of 0309 pages to fetch per poll (safety limit)
 MAX_SESSION_PAGES = 50
