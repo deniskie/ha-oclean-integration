@@ -221,6 +221,7 @@ DATA_BRUSH_MODE = "brush_mode"  # int: active programme (pNum) from the 0302 set
 DATA_BRUSH_HEAD_MAX_DAYS = "brush_head_max_days"  # headMaxTimeLong, 0302 data bytes 25-26
 DATA_AREA_REMIND = "area_remind"  # bool: zone reminder switch from the 0302 settings frame (data byte 23)
 DATA_OVER_PRESSURE = "over_pressure"  # bool: over-pressure alert from the 0302 settings frame (data byte 22)
+DATA_BATTERY_VOLTAGE = "battery_voltage"  # int mV from 0303 bytes 1-2 (0 = not measured)
 DATA_LAST_POLL = "last_poll"  # Unix timestamp (seconds) of the last successful BLE poll
 DATA_DURATION_RATIO = "duration_ratio"  # int 0-100+: duration/240*100 (APK: MineReportModel.timeLongRatio)
 
