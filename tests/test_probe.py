@@ -168,6 +168,31 @@ class TestProbe:
         assert coord.probe_report is None
         coord._store.async_save.assert_not_called()
 
+    async def test_probe_without_any_answer_not_stored(self):
+        coord = _v1a_coordinator()
+        coord._store = MagicMock(async_save=AsyncMock())
+        client = OcleanDeviceSimulator().build_client()  # writes succeed, nothing answers
+        bt, conn, sleep = _patched_connection(client)
+        with bt, conn, sleep:
+            report = await coord.async_probe_commands()
+        assert report["tested"] is True
+        assert report["stored"] is False
+        assert coord.probe_report is None
+        coord._store.async_save.assert_not_called()
+
+    async def test_listen_falls_back_to_no_cccd_subscribe(self):
+        # OCLEANA1: fbb86 has no CCCD, a plain start_notify fails.
+        coord = _v1a_coordinator()
+        coord._protocol = protocol_for_model("OCLEANA1")
+        client = _x_ultra_client()
+        client.start_notify = AsyncMock(side_effect=Exception("no CCCD"))
+        with patch(
+            "custom_components.oclean_ble.coordinator._try_subscribe_no_cccd", AsyncMock(return_value=True)
+        ) as no_cccd:
+            subscribed = await coord._listen_all(client)
+        assert subscribed == list(coord._protocol.notify_chars)
+        no_cccd.assert_awaited()
+
     async def test_listens_only_on_model_notify_chars(self):
         coord = _v1a_coordinator()
         coord._protocol = protocol_for_model("OCLEANV1a")
@@ -194,10 +219,20 @@ class TestProbe:
     def test_command_supported(self):
         coord = _v1a_coordinator()
         assert coord.command_supported("status") is None
-        coord._probe_report = {"results": {"status": {"answered": False}, "device_info": {"answered": True}}}
+        coord._probe_report = {
+            "supported": ["device_info"],
+            "results": {"status": {"answered": False}, "device_info": {"answered": True}},
+        }
         assert coord.command_supported("status") is False
         assert coord.command_supported("device_info") is True
         assert coord.command_supported("extended_data_t1") is None
+
+    def test_command_supported_unknown_when_nothing_answered(self):
+        # Brush asleep / notify char not subscribable: a probe without a single
+        # answer must not turn into "unsupported" (it would hide entities).
+        coord = _v1a_coordinator()
+        coord._probe_report = {"supported": [], "results": {"device_settings": {"answered": False}}}
+        assert coord.command_supported("device_settings") is None
 
 
 class TestProbeInsidePoll:
@@ -215,6 +250,10 @@ class TestProbeInsidePoll:
         result = await run_poll(coord, client)
         assert coord.probe_report is not None
         assert "running_data_t1" in coord.probe_report["supported"]
+        # The automatic probe only sends the model's own queries; the Type-0 /
+        # extended sweep is reserved for the manual probe_commands service.
+        assert "running_data" not in coord.probe_report["results"]
+        assert "extended_data_t1" not in coord.probe_report["results"]
         assert coord._probing is False
         # The session read by the poll is still the one reported
         assert result[DATA_LAST_BRUSH_TIME] is not None
@@ -264,6 +303,21 @@ class TestStandaloneActions:
         saved = coord._store.async_save.call_args[0][0]
         assert saved["probe_report"] == report
         client.disconnect.assert_awaited()
+
+    async def test_ble_action_waits_for_running_poll(self):
+        coord = _v1a_coordinator()
+        ran = asyncio.Event()
+
+        async def _connect_and_run(_action):
+            ran.set()
+
+        coord._connect_and_run = _connect_and_run
+        async with coord._ble_lock:  # a poll holds the connection
+            task = asyncio.create_task(coord._run_ble_action("test", AsyncMock()))
+            await asyncio.sleep(0)
+            assert not ran.is_set()
+        await task
+        assert ran.is_set()
 
     async def test_send_command_decodes_frames(self):
         coord = _v1a_coordinator()
@@ -352,7 +406,9 @@ class TestServices:
     async def test_send_known_command_with_args(self):
         coord = self._coordinator()
         _, handlers = _hass_with(coord)
-        await handlers[SERVICE_SEND_COMMAND][0](_call({"command": "area_remind", "payload": "01", "wait": 2.0}))
+        await handlers[SERVICE_SEND_COMMAND][0](
+            _call({"command": "area_remind", "payload": "01", "wait": 2.0, "allow_write": True})
+        )
         coord.async_send_command.assert_awaited_once_with(bytes.fromhex("020d01"), WRITE_CHAR_UUID, 2.0)
 
     async def test_known_command_follows_probe(self):
@@ -373,11 +429,33 @@ class TestServices:
         coord = self._coordinator()
         coord.async_send_commands = AsyncMock(return_value=[{"frames": []}, {"frames": []}])
         _, handlers = _hass_with(coord)
-        result = await handlers[SERVICE_SEND_COMMAND][0](_call({"payload": "0301, 0304", "wait": 1.0}))
+        result = await handlers[SERVICE_SEND_COMMAND][0](
+            _call({"payload": "0301, 0304", "wait": 1.0, "allow_write": True})
+        )
         coord.async_send_commands.assert_awaited_once_with(
             [bytes.fromhex("0301"), bytes.fromhex("0304")], SEND_BRUSH_CMD_UUID, 1.0
         )
         assert len(result["exchanges"]) == 2
+
+    async def test_write_command_refused_without_allow_write(self):
+        from homeassistant.exceptions import HomeAssistantError
+
+        coord = self._coordinator()
+        _, handlers = _hass_with(coord)
+        with pytest.raises(HomeAssistantError, match="allow_write"):
+            await handlers[SERVICE_SEND_COMMAND][0](_call({"command": "clear_brush_head", "payload": "", "wait": 1.0}))
+        coord.async_send_command.assert_not_awaited()
+
+    async def test_unknown_raw_payload_refused_without_allow_write(self):
+        from homeassistant.exceptions import HomeAssistantError
+
+        coord = self._coordinator()
+        coord.async_send_commands = AsyncMock()
+        _, handlers = _hass_with(coord)
+        # One read-only query plus one unknown command: nothing is sent.
+        with pytest.raises(HomeAssistantError, match="0301"):
+            await handlers[SERVICE_SEND_COMMAND][0](_call({"payload": "0303, 0301", "wait": 1.0}))
+        coord.async_send_commands.assert_not_awaited()
 
     async def test_send_raw_payload_explicit_char(self):
         coord = self._coordinator()
@@ -438,10 +516,17 @@ class TestGatingAndDiagnostics:
 
     async def test_settings_sensors_dropped_when_0302_unanswered(self):
         coord = _v1a_coordinator()
-        coord._probe_report = {"results": {"device_settings": {"answered": False}}}
+        coord._probe_report = {"supported": ["status"], "results": {"device_settings": {"answered": False}}}
         keys = await self._sensor_keys(coord)
         assert DATA_BRUSH_MODE not in keys
         assert DATA_BRUSH_HEAD_DAYS not in keys
+
+    async def test_settings_sensors_kept_when_probe_got_no_answer(self):
+        coord = _v1a_coordinator()
+        coord._probe_report = {"supported": [], "results": {"device_settings": {"answered": False}}}
+        keys = await self._sensor_keys(coord)
+        assert DATA_BRUSH_MODE in keys
+        assert DATA_BRUSH_HEAD_DAYS in keys
 
     async def test_all_sensors_without_probe(self):
         keys = await self._sensor_keys(_v1a_coordinator())
@@ -608,7 +693,7 @@ class TestProbeDrivenRouting:
         result = await run_poll(coord, client)
         assert coord.probe_report is not None
         assert result[DATA_BRUSH_MODE] == 3
-        assert result[DATA_BRUSH_HEAD_USAGE] == 90
+        assert result[DATA_BRUSH_HEAD_DAYS] == 90  # 0302 bytes 27-28 = headUsedDays (APK)
 
 
 class TestBrushModeNames:

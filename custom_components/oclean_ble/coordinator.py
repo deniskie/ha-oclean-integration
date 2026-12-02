@@ -27,7 +27,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .ble_utils import is_genuine_cancellation
-from .commands import PROBE_COMMANDS, char_short, resolve_char
+from .commands import PROBE_COMMANDS, OcleanCommand, char_short, resolve_char
 from .const import (
     AREA_COVERAGE_NORM_THRESHOLD,
     AREA_COVERAGE_Y3PD_THRESHOLD,
@@ -42,6 +42,7 @@ from .const import (
     BLE_POLL_FALLBACK_INTERVAL,
     BLE_POLL_TOTAL_TIMEOUT,
     BLE_POST_CONNECT_DELAY,
+    BLE_PROBE_DRAIN,
     BLE_PROBE_POLL_BUDGET,
     BLE_PROBE_TOTAL_TIMEOUT,
     BLE_PROBE_WAIT,
@@ -601,6 +602,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # While True, the poll notification handler only records frames and does
         # not parse them, so probe answers never turn into sessions.
         self._probing: bool = False
+        # One GATT connection at a time: polls, entity actions and the research
+        # services all connect on their own and must not overlap.
+        self._ble_lock = asyncio.Lock()
         # Last raw notification frames (in memory only) for the diagnostics download.
         self._raw_frames: deque[dict[str, Any]] = deque(maxlen=RAW_FRAME_BUFFER_SIZE)
         # Extra per-exchange frame collectors used by the probe and send_command.
@@ -699,10 +703,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         if total_timeout is None:
             total_timeout = BLE_ACTION_TOTAL_TIMEOUT
         try:
-            await asyncio.wait_for(
-                self._connect_and_run(action),
-                timeout=total_timeout,
-            )
+            async with self._ble_lock:
+                await asyncio.wait_for(
+                    self._connect_and_run(action),
+                    timeout=total_timeout,
+                )
         except asyncio.CancelledError as err:
             task = asyncio.current_task()
             if is_genuine_cancellation(task.cancelling() if task is not None else 0):
@@ -1063,7 +1068,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         None means unknown: no probe has run yet, or the command was not probed.
         """
-        if not self._probe_report:
+        # A probe in which nothing answered at all (brush asleep, slow proxy,
+        # notify char not subscribable) says nothing about single commands.
+        if not self._probe_report or not self._probe_report.get("supported"):
             return None
         result = self._probe_report.get("results", {}).get(key)
         if result is None or result.get("answered") is None:
@@ -1098,7 +1105,12 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 )
                 subscribed.append(char_uuid)
             except Exception as err:  # noqa: BLE001
-                self._log.debug("listen %s: not subscribed (%s)", char_short(char_uuid), err)
+                # Characteristics without a CCCD (OCLEANA1 fbb86) need the same
+                # workaround as the poll path, or every answer is missed.
+                if await _try_subscribe_no_cccd(client, char_uuid, self._record_frame, self._log):
+                    subscribed.append(char_uuid)
+                else:
+                    self._log.debug("listen %s: not subscribed (%s)", char_short(char_uuid), err)
         return subscribed
 
     async def _exchange(self, client: BleakClient, char_uuid: str, payload: bytes, wait: float) -> dict[str, Any]:
@@ -1118,8 +1130,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self._frame_sinks.remove(sink)
         return {"char": char_short(char_uuid), "sent": payload.hex(), "error": error, "frames": sink}
 
-    async def _run_probe(self, client: BleakClient) -> dict[str, Any]:
-        """Send every read-only known command on each candidate characteristic.
+    async def _run_probe(
+        self, client: BleakClient, commands: tuple[OcleanCommand, ...] = PROBE_COMMANDS
+    ) -> dict[str, Any]:
+        """Send read-only known *commands* on each candidate characteristic.
 
         A command counts as answered when a frame starting with its expected
         response prefix arrives inside its listening window.  Every frame is kept
@@ -1129,7 +1143,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         unknown: list[str] = []
         self._probing = True
         try:
-            for cmd in PROBE_COMMANDS:
+            for cmd in commands:
                 attempts = []
                 answered_on: list[str] = []
                 for char_uuid in cmd.chars:
@@ -1148,6 +1162,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     "attempts": attempts,
                 }
                 self._log.debug("probe %s (%s): answered_on=%s", cmd.key, cmd.payload.hex(), answered_on or "none")
+            # Late answers (e.g. *B# fragments of the last 0307) must still be
+            # treated as probe frames, not as session data of this poll.
+            await asyncio.sleep(BLE_PROBE_DRAIN)
         finally:
             self._probing = False
         return {
@@ -1186,8 +1203,12 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         await self._run_ble_action("command probe", _action, total_timeout=BLE_PROBE_TOTAL_TIMEOUT)
         if not report.get("tested"):
             raise BleakError("probe could not write to the device (connection dropped?); nothing stored")
-        self._probe_report = report
-        await self._save_store()
+        # Without a single answer the report is kept out of the store so it
+        # cannot hide entities; it is still returned for inspection.
+        report["stored"] = bool(report.get("supported"))
+        if report["stored"]:
+            self._probe_report = report
+            await self._save_store()
         return report
 
     async def async_send_command(self, payload: bytes, char_uuid: str, wait: float) -> dict[str, Any]:
@@ -1372,6 +1393,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         )
 
     async def _poll_device(self) -> dict[str, Any]:
+        """Connect to the device, read data, then disconnect (serialised with actions)."""
+        async with self._ble_lock:
+            return await self._poll_device_locked()
+
+    async def _poll_device_locked(self) -> dict[str, Any]:
         """Connect to the device, read data, then disconnect."""
         collected: dict[str, Any] = {}
 
@@ -1876,7 +1902,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 model_id == "OCLEANV1a"
                 and new_ts > prev_ts
                 and DATA_LAST_BRUSH_PNUM in collected
-                and DATA_LAST_BRUSH_DURATION in collected
+                and (DATA_LAST_BRUSH_DURATION in collected or DATA_LAST_BRUSH_DURATION_SCHEDULED in collected)
                 and not any(key in collected for key in _ENRICHMENT_KEYS)
             )
 
@@ -1901,9 +1927,14 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # the sessions have been read so probed queries cannot swallow them.
         if self._auto_probe and self._probe_due(collected.get(DATA_MODEL_ID), collected.get(DATA_SW_VERSION)):
             with contextlib.suppress(Exception):
-                report = await self._run_probe(client)
-                # A probe whose writes all failed says nothing about the device.
-                if report["tested"]:
+                # Automatic probe: only the model's own queries, on both write
+                # characteristics.  The full sweep (Type-0 / extended queries on
+                # every model) stays behind the manual probe_commands service.
+                own = {cmd for _char, cmd in self._protocol.query_commands}
+                report = await self._run_probe(client, tuple(c for c in PROBE_COMMANDS if c.payload in own))
+                # A probe whose writes all failed, or that got no answer at all,
+                # says nothing about the device.
+                if report["tested"] and report["supported"]:
                     self._probe_report = report
                     # The queries above went out before the probe knew the
                     # routing (OCLEANV1a ignores 0303/0302 on fbb89): ask again.

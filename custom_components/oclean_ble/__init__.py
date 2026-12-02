@@ -16,7 +16,7 @@ from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from .commands import COMMANDS_BY_KEY, resolve_char
+from .commands import COMMANDS_BY_KEY, is_read_only, resolve_char
 from .const import (
     CONF_DEVICE_NAME,
     CONF_MAC_ADDRESS,
@@ -383,6 +383,16 @@ def _register_research_services(hass: HomeAssistant) -> None:
             default_char = coordinator.default_command_char
         if not payloads or not all(payloads):
             raise HomeAssistantError("Pass a command, a payload, or both")
+        # Only known read-only queries go out by default.  State-changing
+        # commands (brush-head reset, settings, schemes, time) and unknown raw
+        # bytes can change the device, so they need an explicit opt-in.
+        if not call.data.get("allow_write", False):
+            blocked = [p.hex() for p in payloads if not is_read_only(p)]
+            if blocked:
+                raise HomeAssistantError(
+                    f"Refusing to send {', '.join(blocked)}: not a known read-only query. "
+                    "Set allow_write: true to send state-changing or unknown commands."
+                )
         try:
             char_uuid = resolve_char(call.data.get("characteristic"), default_char)
         except ValueError as err:
@@ -413,6 +423,7 @@ def _register_research_services(hass: HomeAssistant) -> None:
                 vol.Optional("payload", default=""): str,
                 vol.Optional("characteristic"): str,
                 vol.Optional("wait", default=2.0): vol.All(vol.Coerce(float), vol.Range(min=0.2, max=30)),
+                vol.Optional("allow_write", default=False): bool,
             }
         ),
         supports_response=SupportsResponse.OPTIONAL,

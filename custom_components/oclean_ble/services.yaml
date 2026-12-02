@@ -111,8 +111,8 @@ send_command:
   name: Send command
   description: >
     Research tool: write a known command or raw bytes to the toothbrush and
-    return every notification received. State-changing commands take effect
-    on the device. The toothbrush must be awake.
+    return every notification received. Only known read-only queries are sent
+    unless "Allow writes" is enabled. The toothbrush must be awake.
   fields:
     entry_id:
       name: Config Entry ID
@@ -169,3 +169,12 @@ send_command:
           max: 30
           step: 0.1
           unit_of_measurement: s
+    allow_write:
+      name: Allow writes
+      description: >
+        Also send state-changing commands (brush-head reset, settings, brush
+        schemes, time) and unknown raw bytes. These take effect on the device.
+      required: false
+      default: false
+      selector:
+        boolean:

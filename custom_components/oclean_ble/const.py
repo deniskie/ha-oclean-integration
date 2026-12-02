@@ -175,6 +175,9 @@ BLE_WRITE_TIMEOUT = 5.0
 # Command probe: how long to listen after each probed command, and the total
 # ceiling for a standalone probe (7 queries x 2 characteristics + connect).
 BLE_PROBE_WAIT = 1.2
+# Extra listening time after the last probe command so late answers are not
+# mistaken for session data of the poll that follows.
+BLE_PROBE_DRAIN = 1.0
 BLE_PROBE_TOTAL_TIMEOUT = 90
 # Extra poll budget when the probe runs inside a regular poll connection.
 BLE_PROBE_POLL_BUDGET = 30

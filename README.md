@@ -195,14 +195,17 @@ data:
 ### Command Probe, Raw Commands and Diagnostics
 
 Models differ in which queries they answer. On the first successful poll for a
-given model and firmware, the integration sends every known **read-only** query
-(`0303`, `0202`, `030201`, `0307`, `0308`, `0309`, `0314`) on both write
-characteristics and stores which ones the device answers. The probe reuses the
+given model and firmware, the integration sends the model's own **read-only**
+queries (e.g. `0303`, `0202`, `030201`, `0307` for Type-1) on both write
+characteristics and stores which ones the device answers. The full sweep over
+every known query (adding `0308`, `0309`, `0314`) only runs when you call
+`probe_commands`. The probe reuses the
 poll's connection after the sessions have been read, and its answers are only
 recorded — never imported as sessions. Sensors whose only source is a query the
 device ignores (Brush Mode and Brush Head Days, both from `0302`) are not
-created after the next restart. Before the first probe every entity is created,
-as before.
+created after the next restart. A probe in which the device answered nothing at
+all (asleep, connection too slow) is not stored and hides nothing. Before the
+first probe every entity is created, as before.
 
 Two services help when a model behaves differently. Both need the toothbrush to
 be awake (pick it up, or press the button) and return their result in the
@@ -221,8 +224,10 @@ data:
   wait: 3
 ```
 
-`send_command` writes whatever you give it, including state-changing commands
-(`clear_brush_head`, `set_brush_scheme`, …). Use it for research only.
+By default `send_command` only sends known read-only queries. State-changing
+commands (`clear_brush_head`, `set_brush_scheme`, …) and unknown raw bytes are
+refused unless you add `allow_write: true`; they then take effect on the
+device. Use it for research only.
 
 **Download diagnostics** (Settings → Devices & Services → Oclean → ⋮) contains
 the stored probe report, the last 200 raw notification frames (kept in memory

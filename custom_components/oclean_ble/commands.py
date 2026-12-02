@@ -145,6 +145,16 @@ KNOWN_COMMANDS: tuple[OcleanCommand, ...] = (
 COMMANDS_BY_KEY: dict[str, OcleanCommand] = {cmd.key: cmd for cmd in KNOWN_COMMANDS}
 PROBE_COMMANDS: tuple[OcleanCommand, ...] = tuple(cmd for cmd in KNOWN_COMMANDS if cmd.probe)
 
+
+def is_read_only(payload: bytes) -> bool:
+    """True when *payload* starts with the bytes of a known read-only query.
+
+    send_command only sends anything else (state-changing commands, unknown
+    raw bytes) when the caller passes ``allow_write``.
+    """
+    return any(payload.startswith(cmd.payload) for cmd in PROBE_COMMANDS)
+
+
 # Entities whose only data source is one specific query.  They are created only
 # when the stored probe report shows the device answers that query (or when no
 # probe has run yet, so first-time setups keep every entity).
