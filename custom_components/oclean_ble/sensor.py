@@ -53,6 +53,7 @@ from .const import (
 )
 from .coordinator import OcleanCoordinator
 from .entity import OcleanEntity
+from .protocol import format_hw_revision
 
 
 def _get_areas(coordinator_data: dict | None) -> dict[str, int] | None:
@@ -260,6 +261,8 @@ class OcleanSensor(OcleanEntity, SensorEntity):
         value = self.coordinator.data.get(self.entity_description.key)
         if value is None:
             return None
+        if self.entity_description.key == DATA_HW_REVISION:
+            return format_hw_revision(value)  # "HH\x00\x0b\x00\x01" -> "HH 000B 0001" (issue #154)
 
         # Convert unix timestamp to datetime for timestamp sensors
         if self.entity_description.device_class == SensorDeviceClass.TIMESTAMP:

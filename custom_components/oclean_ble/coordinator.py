@@ -103,9 +103,12 @@ from .program_utils import validate_program_steps
 from .protocol import (
     UNKNOWN,
     DeviceProtocol,
+    format_hw_revision,
+    has_gesture_power,
     is_known_model,
     needs_binding_confirmation,
     protocol_for_model,
+    uses_raw_area_seconds,
 )
 from .statistics import import_new_sessions
 
@@ -1319,9 +1322,20 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             # default (9); all other TYPE1 models use the default.
             _model = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None) or ""
             norm_thr = AREA_COVERAGE_Y3PD_THRESHOLD if _model == "OCLEANY3PD" else AREA_COVERAGE_NORM_THRESHOLD
+            # Devices the app identifies by an "HH" hardware revision (issue #154).
+            _hw = collected.get(DATA_HW_REVISION) or (self.data.hw_revision if self.data else None)
+            raw_secs = uses_raw_area_seconds(_hw)
+            gesture_power = has_gesture_power(_hw)
             _log.debug("*B# reassembly complete: parsing %d record(s)", num_records)
             for chunk in records:
-                _accept(parse_fn(chunk, coverage_norm_threshold=norm_thr))
+                _accept(
+                    parse_fn(
+                        chunk,
+                        coverage_norm_threshold=norm_thr,
+                        raw_area_seconds=raw_secs,
+                        include_gesture_power=gesture_power,
+                    )
+                )
 
         def handler(_sender: Any, raw: bytearray) -> None:
             data = bytes(raw)
@@ -1650,7 +1664,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     device_registry.async_update_device(
                         device_entry.id,
                         sw_version=sw_version,
-                        hw_version=hw_revision,
+                        hw_version=format_hw_revision(hw_revision),
                         model=model_id,
                     )
                     self._log.debug(

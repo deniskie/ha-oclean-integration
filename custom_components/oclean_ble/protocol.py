@@ -291,3 +291,45 @@ def is_known_model(model_id: str | None) -> bool:
     TYPE1 via ``protocol_for_model``.
     """
     return bool(model_id) and model_id in _MODEL_MAP
+
+
+# ---------------------------------------------------------------------------
+# Devices identified by an "HH" DIS hardware revision (issue #154)
+# ---------------------------------------------------------------------------
+#: APK 4.0.8 resolves the device type from bytes 2-3 of a hardware revision
+#: that starts with "HH" (e.g. ``HH 00 0B 00 01`` -> OCLEAN_000B), before the
+#: model string. Codes whose app profile (fc/a.java) sets ``isNewValidBrushTime``:
+#: a zone counts as covered when its raw value is >= 9 s (a2/b.java), without the
+#: duration normalisation of older models.
+RAW_AREA_SECONDS_CODES: frozenset[str] = frozenset(
+    {"0001", "0003", "0004", "0005", "0006"} | {f"{c:04X}" for c in range(0x0A, 0x15)}
+)
+#: Codes handled by APK g/i.java, whose record has no gestureCode/powerArray
+#: (androidx/fragment/app/q.java:295-394); bytes 30-32 are zone time / unused.
+NO_GESTURE_POWER_CODES: frozenset[str] = frozenset({"0004", "000B"})
+
+
+def hh_device_code(hw_revision: str | None) -> str | None:
+    """Return the 4-hex-digit device code of an "HH" hardware revision, else None."""
+    if not hw_revision or len(hw_revision) < 4 or not hw_revision.startswith("HH"):
+        return None
+    return f"{ord(hw_revision[2]):02X}{ord(hw_revision[3]):02X}"
+
+
+def uses_raw_area_seconds(hw_revision: str | None) -> bool:
+    """True if the app rates zone coverage on raw seconds for this device."""
+    return hh_device_code(hw_revision) in RAW_AREA_SECONDS_CODES
+
+
+def has_gesture_power(hw_revision: str | None) -> bool:
+    """False for devices whose records carry no gestureCode/powerArray."""
+    return hh_device_code(hw_revision) not in NO_GESTURE_POWER_CODES
+
+
+def format_hw_revision(hw_revision: str | None) -> str | None:
+    """Readable hardware revision: ``HH\\x00\\x0b\\x00\\x01`` -> ``HH 000B 0001``."""
+    code = hh_device_code(hw_revision)
+    if code is None or hw_revision is None:
+        return hw_revision
+    rest = "".join(f"{ord(ch):02X}" for ch in hw_revision[4:])
+    return f"HH {code} {rest}".rstrip()
