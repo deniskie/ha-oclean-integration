@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+
+- **Oclean X Pro Elite (`OCLEANY3P` / `OCLEANY3PD`): session records can no longer be shifted by other replies (issue #172).** The integration sent its status, settings and session queries back to back and treated every notification during a session transfer as session data, so a late settings packet could land inside the session stream and shift every following record (sessions dated years in the future, durations of several hours). As in the official app, each query now waits for its reply before the next is sent, only packets from the session characteristic are added to the stream, and a new stream header restarts the transfer. For these two models records are always read as fixed 42-byte blocks, as the app does.
+- **Brush scheme changes are applied reliably (issue #172).** A brush scheme that does not fit into one BLE packet is sent in two parts. The second part was sent 50 ms after the first without waiting for the brush, and was sometimes lost, so the brush ran the new programme number with the old programme's remaining steps. Like the official app, the integration now waits for the brush's "OK" before sending the second part, and reports an error if the brush rejects the first.
+
 ## [v1.5.3] – 2026-12-02
 
 ### Changes

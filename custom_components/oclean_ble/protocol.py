@@ -331,6 +331,22 @@ def has_gesture_power(hw_revision: str | None) -> bool:
     return hh_device_code(hw_revision) not in NO_GESTURE_POWER_CODES
 
 
+#: Models handled by APK g/e mode 0 (i/a.java switch cases 26/27). Its stream
+#: parser (w/b.e()) always reads ``count × 42`` bytes: no short records.
+FIXED_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANY3P", "OCLEANY3PD"})
+
+
+def allows_short_records(model_id: str | None) -> bool:
+    """True if *B# streams from this model may contain short 24-byte records.
+
+    Short records were seen on OCLEANY3X (issue #154, handler g/i). The
+    Y3P/Y3PD handler g/e slices fixed 42-byte records, so the short-record
+    heuristic must not cut a full record whose gesture bytes are 0xFF there
+    (issue #172). Unknown models keep the heuristic.
+    """
+    return model_id not in FIXED_RECORD_MODELS
+
+
 def format_hw_revision(hw_revision: str | None) -> str | None:
     """Readable hardware revision: ``HH\\x00\\x0b\\x00\\x01`` -> ``HH 000B 0001``."""
     code = hh_device_code(hw_revision)
