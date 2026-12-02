@@ -26,6 +26,10 @@ def _coord(model: str):
     return coord
 
 
+async def _fail_if_called(*_args, **_kwargs):
+    raise AssertionError("no BLE connection expected")
+
+
 def _writes(brush: FakeOcleanBrush, prefix: bytes) -> list[bytes]:
     return [w.data for w in brush.command_log if w.data.startswith(prefix)]
 
@@ -36,6 +40,19 @@ def _writes(brush: FakeOcleanBrush, prefix: bytes) -> list[bytes]:
 
 
 class TestBrushHeadResetAck:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("model", ["OCLEANA1", "OCLEANA1a", "OCLEANA1f"])
+    async def test_air1_resets_only_ha_counter(self, model):
+        """Air 1 family: hasHead = false, no 020F in the app (issue #162)."""
+        coord = _coord(model)
+        coord.data = None
+        coord._last_raw = {"model_id": model}
+        coord._run_ble_action = _fail_if_called
+
+        await coord.async_reset_brush_head()
+
+        assert coord._brush_head_sw_count == 0
+
     @pytest.mark.asyncio
     async def test_ok_reply_resets_counter(self):
         brush = FakeOcleanBrush(PROFILES["OCLEANY3P"])

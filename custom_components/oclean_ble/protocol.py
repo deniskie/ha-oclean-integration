@@ -373,3 +373,15 @@ NO_BRUSH_HEAD_MAX_MODELS: frozenset[str] = frozenset(
 def supports_brush_head_max(model_id: str | None) -> bool:
     """True unless the model is known to lack the 0217 command (unknown models keep it)."""
     return model_id not in NO_BRUSH_HEAD_MAX_MODELS
+
+
+def has_device_brush_head(model_id: str | None) -> bool:
+    """False if the brush keeps no brush-head counter of its own (Air 1 family).
+
+    The app profile of A1-A1F has ``hasHead = false`` (fc/a.java). The app then
+    reads and resets the brush-head counter through the cloud
+    (BrushHeaderActivity.java:58-62, 96-104) and never sends ``020F``: its
+    handlers g/f mode 1 and g/e mode 1 fall back to g/d.F0(), which sends
+    nothing. Unknown models keep the device counter.
+    """
+    return model_id not in NO_BRUSH_HEAD_MAX_MODELS
