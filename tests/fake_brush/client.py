@@ -2,8 +2,9 @@
 
 Replies are delivered asynchronously (``loop.call_soon``) to the handler
 subscribed for their characteristic, as a real BLE stack would deliver
-notifications. Replies for characteristics nobody subscribed to are lost,
-except on an fbb86 without CCCD (OCLEANA1), where the last value can be read.
+notifications. Replies for characteristics nobody subscribed to are lost.
+On OCLEANA1 (fbb86 without CCCD) a READ of fbb86 returns no data, as every
+READ fallback in logs/oclean_ble_air1_issue7.log does.
 """
 
 from __future__ import annotations
@@ -34,7 +35,6 @@ class FakeBleakClient:
         self.brush = brush
         self.is_connected = True
         self._handlers: dict[str, Handler] = {}
-        self._fbb86_value = bytearray()
         # _clear_cccd exits early when the characteristic is unknown (as in _make_bleak_client).
         self.services = MagicMock()
         self.services.get_characteristic.return_value = None
@@ -57,8 +57,6 @@ class FakeBleakClient:
         handler = self._handlers.get(uuid)
         if handler is not None:
             handler(uuid, bytearray(payload))
-        elif uuid == READ_NOTIFY_CHAR_UUID and not self.brush.profile.fbb86_has_cccd:
-            self._fbb86_value = bytearray(payload)
 
     async def _start_notify(self, uuid: str, handler: Handler) -> None:
         uuid = str(uuid)
@@ -82,7 +80,7 @@ class FakeBleakClient:
         if uuid == BATTERY_CHAR_UUID:
             return bytearray([self.brush.battery & 0xFF])
         if uuid == READ_NOTIFY_CHAR_UUID:
-            return bytearray(self._fbb86_value)
+            return bytearray()
         value = self.brush.dis(uuid)
         if value is None:
             raise BleakError(f"Characteristic {uuid} not found")

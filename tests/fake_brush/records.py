@@ -39,6 +39,7 @@ class Session:
     pnum: int = 0
     short: bool = False
     base: bytes | None = None
+    clock: ClockState | None = None  # device clock when the session was stored
 
 
 def encode_record(session: Session, clock: ClockState) -> bytes:

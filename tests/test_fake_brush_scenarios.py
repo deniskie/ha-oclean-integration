@@ -14,6 +14,7 @@ from custom_components.oclean_ble.const import (
     DATA_BATTERY,
     DATA_LAST_BRUSH_TIME,
     DATA_MODEL_ID,
+    READ_NOTIFY_CHAR_UUID,
     WRITE_CHAR_UUID,
 )
 from tests.fake_brush.device import FakeOcleanBrush
@@ -25,8 +26,14 @@ from tests.integration_helpers import make_coordinator
 KNOWN = ["OCLEANY3M", "OCLEANY3", "OCLEANY3P", "OCLEANY3MH", "OCLEANY3PB", "OCLEANX20", "OCLEANY5"]
 
 
-def ticking(start=datetime(2026, 12, 1, 7, 30)):
-    """A ``now`` that advances one minute per call."""
+def ticking(start=None):
+    """A ``now`` that advances one minute per call, starting two hours ago.
+
+    Relative to the real date: NO_YEAR records make the parser infer the year
+    from the wall clock, so a fixed start date would break once it is a year old.
+    """
+    if start is None:
+        start = datetime.now().replace(second=0, microsecond=0) - timedelta(hours=2)
     state = {"t": start - timedelta(minutes=1)}
 
     def now():
@@ -78,12 +85,20 @@ async def test_y3pb_session_after_calibration_imports_with_correct_date():  # is
     assert times(r) == [int(s.when.timestamp())]
 
 
-async def test_never_set_clock_session_is_not_imported():  # Review Focus 5
+async def test_session_brushed_before_calibration_is_not_imported():  # Review Focus 5, issue #155
     b = fake("OCLEANY3PB")
-    b.brush(duration=180)
-    b.profile = dataclasses.replace(b.profile, accepts_020e=False)
+    b.brush(duration=180)  # stored with month/day 0
     r = await run_fake_poll(make_known_coordinator("OCLEANY3PB"), b)
+    assert b.clock is ClockState.FULL
     assert r.imported == []
+
+
+@pytest.mark.parametrize("model", ["OCLEANY3", "OCLEANY3P"])
+async def test_no_year_record_imports_with_inferred_year(model):
+    b = fake(model)
+    s = b.brush(duration=120, score=90)  # stored before 0201: year byte 0x00
+    r = await run_fake_poll(make_known_coordinator(model), b)
+    assert times(r) == [int(s.when.timestamp())]
 
 
 async def test_short_and_long_records_import_in_order():  # issue #154
@@ -97,8 +112,9 @@ async def test_seventeen_sessions_all_import():  # Review Focus 3
     b = fake("OCLEANY3P")
     for _ in range(17):
         b.brush(duration=120)
+    whens = [s.when for s in b.sessions]
     r = await run_fake_poll(make_known_coordinator("OCLEANY3P"), b)
-    assert len(r.imported) == 17
+    assert times(r) == [int(t.timestamp()) for t in whens]
 
 
 async def test_never_used_brush_imports_nothing():  # Review Focus 2
@@ -110,8 +126,8 @@ async def test_never_used_brush_imports_nothing():  # Review Focus 2
 async def test_cleared_brush_reports_last_session_inline_and_dedup_skips_it():  # Review Focus 2
     """count=0 header still carries the last record's first 13 bytes (logs/oclean_ble.log:18-21).
 
-    The coordinator parses them as an inline session by design; an already
-    imported session must not count as new.
+    The coordinator parses them as an inline session by design; the already
+    imported session must not be imported again.
     """
     b = fake("OCLEANY3M")
     s = b.brush(duration=60)
@@ -119,7 +135,7 @@ async def test_cleared_brush_reports_last_session_inline_and_dedup_skips_it():  
     await run_fake_poll(coord, b)
     b.handle_write(WRITE_CHAR_UUID, bytes.fromhex("0202"))
     r = await run_fake_poll(coord, b)
-    assert times(r) == [int(s.when.timestamp())]
+    assert r.imported == []
     assert coord._last_session_ts == int(s.when.timestamp())
 
 
@@ -130,7 +146,7 @@ async def test_second_poll_imports_nothing_new():  # Review Focus 4
     first = await run_fake_poll(coord, b)
     second = await run_fake_poll(coord, b)
     assert len(first.imported) == 1
-    assert [x for x in second.imported if x[DATA_LAST_BRUSH_TIME] > coord._last_session_ts] == []
+    assert second.imported == []
 
 
 @pytest.mark.parametrize("model", KNOWN)
@@ -143,7 +159,17 @@ async def test_fresh_coordinator_detects_model_and_destroys_nothing(model):  # s
     assert len(b.sessions) == 1
 
 
-async def test_a1_battery_and_state():  # spec decision 3
+async def test_a1_battery_and_read_fallback():  # spec decision 3
+    """Battery comes from 0x2A19; the fbb86 READ fallback runs but yields nothing (issue #7 log)."""
     b = fake("OCLEANA1", battery=55)
     r = await run_fake_poll(make_known_coordinator("OCLEANA1"), b)
     assert r.data[DATA_BATTERY] == 55
+    r.client.read_gatt_char.assert_any_await(READ_NOTIFY_CHAR_UUID)
+
+
+@pytest.mark.parametrize("model", KNOWN)
+async def test_poll_sends_only_known_commands(model):
+    b = fake(model)
+    b.brush(duration=120)
+    await run_fake_poll(make_known_coordinator(model), b)
+    assert [w.data.hex() for w in b.command_log if w.outcome == "unknown"] == []

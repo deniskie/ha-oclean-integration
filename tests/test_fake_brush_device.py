@@ -75,3 +75,25 @@ def test_empty_after_clear_has_leftover_of_last_record():
     ((_, header),) = b.handle_write(SEND_BRUSH_CMD_UUID, bytes.fromhex("0307"))
     assert header[5:7] == b"\x00\x00"
     assert header[7:20] == encode_record(s, b.clock)[:13]
+
+
+def test_record_keeps_clock_state_of_brush_time():  # issue #155: pre-calibration records stay 00 00
+    b = brush("OCLEANY3PB")
+    b.brush(duration=120)
+    b.handle_write(WRITE_CHAR_UUID, bytes.fromhex("020e") + (1764660000).to_bytes(4, "big"))
+    header = b.handle_write(SEND_BRUSH_CMD_UUID, bytes.fromhex("0307"))[0][1]
+    assert b.clock is ClockState.FULL
+    assert header[7:10] == b"\x00\x00\x00"
+
+
+def test_unlisted_02xx_is_unknown():
+    b = brush()
+    assert b.handle_write(WRITE_CHAR_UUID, bytes.fromhex("0203")) == []
+    assert b.command_log[-1].outcome == "unknown"
+
+
+def test_listed_apk_setting_is_acked():
+    b = brush()
+    assert b.handle_write(WRITE_CHAR_UUID, bytes.fromhex("0209") + bytes(2)) == [
+        (READ_NOTIFY_CHAR_UUID, bytes.fromhex("02094f4b"))
+    ]

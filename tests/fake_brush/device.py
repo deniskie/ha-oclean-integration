@@ -29,6 +29,29 @@ _OK = b"OK"  # 4f4b
 _BATTERY_INDEX = 5  # 2-byte 0303 prefix + payload byte 3 (parser._parse_state_response)
 _HEADER_DATA_OFFSET = 7  # 0307 *B# + 2-byte count
 
+# Every other 02xx literal in the Y3PB handler (APK 4.0.8 g/g.java); anything else is "unknown".
+_APK_SETTINGS_02XX = frozenset(
+    bytes.fromhex(h)
+    for h in (
+        "0209",
+        "020d",
+        "020f",
+        "0211",
+        "0212",
+        "0213",
+        "0216",
+        "0217",
+        "0222",
+        "0223",
+        "0224",
+        "0225",
+        "0226",
+        "0227",
+        "0228",
+        "0230",
+    )
+)
+
 Outcome = Literal["handled", "misrouted", "unknown", "ignored"]
 Reply = tuple[str, bytes]
 
@@ -69,7 +92,15 @@ class FakeOcleanBrush:
         pnum: int = 0,
         short: bool = False,
     ) -> Session:
-        session = Session(when=self._now(), duration=duration, score=score, areas=areas, pnum=pnum, short=short)
+        session = Session(
+            when=self._now(),
+            duration=duration,
+            score=score,
+            areas=areas,
+            pnum=pnum,
+            short=short,
+            clock=self.clock,
+        )
         self.sessions.append(session)
         return session
 
@@ -100,7 +131,7 @@ class FakeOcleanBrush:
         return replies
 
     def _route(self, data: bytes) -> tuple[str | None, Callable[[bytes], tuple[Outcome, list[Reply]]] | None]:
-        """Longest-prefix match on the command table; any other 02xx is a settings write."""
+        """Longest-prefix match on the command table, then the APK's list of settings writes."""
         table: list[tuple[bytes, str, Callable[[bytes], tuple[Outcome, list[Reply]]]]] = [
             (b"\x03\x02\x01", WRITE_CHAR_UUID, self._on_030201),
             (b"\x03\x07", SEND_BRUSH_CMD_UUID, self._on_0307),
@@ -112,9 +143,13 @@ class FakeOcleanBrush:
         for prefix, char, handler in table:
             if data.startswith(prefix):
                 return char, handler
-        if len(data) >= 2 and data[0] == 0x02:
+        if data[:2] in _APK_SETTINGS_02XX:
             return WRITE_CHAR_UUID, self._on_setting
         return None, None
+
+    def _encode(self, session: Session) -> bytes:
+        """The date bytes were written when the session was stored; calibration does not rewrite them."""
+        return encode_record(session, session.clock or self.clock)
 
     def _ack(self, prefix: bytes) -> Reply:
         return (READ_NOTIFY_CHAR_UUID, prefix + _OK)
@@ -133,7 +168,7 @@ class FakeOcleanBrush:
 
     def _on_0202(self, data: bytes) -> tuple[Outcome, list[Reply]]:
         if self.sessions:
-            last = encode_record(self.sessions[-1], self.clock)
+            last = self._encode(self.sessions[-1])
             self._stale = bytes(_HEADER_DATA_OFFSET) + last[: PACKET_SIZE - _HEADER_DATA_OFFSET]
         self.sessions.clear()
         return "handled", [self._ack(data[:2])]
@@ -152,6 +187,6 @@ class FakeOcleanBrush:
         return "handled", [(READ_NOTIFY_CHAR_UUID, self.profile.settings_frame)]
 
     def _on_0307(self, _data: bytes) -> tuple[Outcome, list[Reply]]:
-        records = [encode_record(s, self.clock) for s in self.sessions]
+        records = [self._encode(s) for s in self.sessions]
         reply_uuid = RECEIVE_BRUSH_UUID if self.profile.has_receive_brush else READ_NOTIFY_CHAR_UUID
         return "handled", [(reply_uuid, p) for p in packetize_0307(records, stale=self._stale)]

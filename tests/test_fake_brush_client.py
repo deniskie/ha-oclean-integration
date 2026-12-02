@@ -85,12 +85,13 @@ async def test_battery_read_follows_brush_state():
     assert bytes(await c.read_gatt_char(BATTERY_CHAR_UUID)) == bytes([64])
 
 
-async def test_a1_fbb86_read_fallback_returns_last_reply():
+async def test_a1_fbb86_read_is_empty():
+    """Every READ fallback in logs/oclean_ble_air1_issue7.log (lines 18, 38) returns no data."""
     b = FakeOcleanBrush(PROFILES["OCLEANA1"], battery=55)
     c = FakeBleakClient(b)
     await c.write_gatt_char(WRITE_CHAR_UUID, bytes.fromhex("0303"))
     await asyncio.sleep(0)
-    assert bytes(await c.read_gatt_char(READ_NOTIFY_CHAR_UUID))[:2] == b"\x03\x03"
+    assert bytes(await c.read_gatt_char(READ_NOTIFY_CHAR_UUID)) == b""
 
 
 async def test_calls_are_recorded_and_disconnect_clears_connection():

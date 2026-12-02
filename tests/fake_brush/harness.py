@@ -39,7 +39,8 @@ async def _yield_once(*_args: Any, **_kwargs: Any) -> None:
 @dataclass
 class PollResult:
     data: Any
-    imported: list[dict] = field(default_factory=list)
+    imported: list[dict] = field(default_factory=list)  # sessions newer than last_session_ts
+    client: FakeBleakClient | None = None
 
 
 def make_known_coordinator(model_id: str) -> OcleanCoordinator:
@@ -53,12 +54,14 @@ async def run_fake_poll(coord: OcleanCoordinator, brush: FakeOcleanBrush) -> Pol
     result = PollResult(data=None)
 
     async def _record_import(_hass, _slug, _name, sessions, last_ts):
-        result.imported.extend(sessions)
-        newer = [s.get(DATA_LAST_BRUSH_TIME, 0) for s in sessions if s.get(DATA_LAST_BRUSH_TIME, 0) > last_ts]
-        return max(newer, default=last_ts)
+        # same filter as statistics.import_new_sessions
+        new = [s for s in sessions if s.get(DATA_LAST_BRUSH_TIME, 0) > last_ts]
+        result.imported.extend(new)
+        return max((s[DATA_LAST_BRUSH_TIME] for s in new), default=last_ts)
 
     async def _connect(*_args: Any, **_kwargs: Any) -> FakeBleakClient:
-        return FakeBleakClient(brush)
+        result.client = FakeBleakClient(brush)
+        return result.client
 
     timing_patches = [patch(f"{_MOD}.{name}", _SHORT_WAIT) for name in _TIMINGS]
     with (
