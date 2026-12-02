@@ -157,10 +157,14 @@ class TestLegacyProfile:
         assert LEGACY.supports_pagination is False
 
     def test_notify_chars(self):
-        """OCLEANA1 subscribes to fbb86 (no-CCCD path, or READ fallback if that also fails)."""
-        from custom_components.oclean_ble.const import READ_NOTIFY_CHAR_UUID
+        """APK g/f mode 1 subscribes fbb86 (0303/0302 replies) and fbb90 (*B# sessions), issue #162."""
+        from custom_components.oclean_ble.const import READ_NOTIFY_CHAR_UUID, RECEIVE_BRUSH_UUID
 
-        assert LEGACY.notify_chars == (READ_NOTIFY_CHAR_UUID,)
+        assert LEGACY.notify_chars == (READ_NOTIFY_CHAR_UUID, RECEIVE_BRUSH_UUID)
+
+    def test_uses_0201_calibration(self):
+        """APK g/f mode 1 sets the clock with 0201 + datetime, never 020E (issue #162)."""
+        assert LEGACY.uses_t1_calibration is True
 
     def test_sends_all_legacy_commands(self):
         """LEGACY sends status, settings, and 0307 session query.

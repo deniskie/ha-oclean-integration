@@ -752,6 +752,81 @@ def parse_t1_c3385w0_record(
         return {}
 
 
+def parse_a1_record(
+    record: bytes,
+    coverage_norm_threshold: int = AREA_COVERAGE_NORM_THRESHOLD,
+    *,
+    raw_area_seconds: bool = False,
+    include_gesture_power: bool = True,
+) -> dict[str, Any]:
+    """Parse one 42-byte *B# session record of the Oclean Air 1 family (issue #162).
+
+    APK 4.0.8 handler g/f mode 1 (OCLEANA1, A1a-A1d; g/f.java:884-1023). The
+    record arrives on fbb90 in the same ``0307*B#`` stream as on the X family,
+    but the layout differs after byte 16:
+
+      bytes 0-5:   year-2000, month, day, hour, minute, second
+      byte  6:     pNum
+      bytes 7-8:   duration (scheduled, BE)
+      bytes 9-10:  validDuration (BE)
+      bytes 11-15: pressureRatio[0..4]
+      byte  16:    read but discarded by the app
+      byte  17:    time-zone index
+      byte  18:    gestureCode (whole byte)
+      bytes 19-29: gestureArray (11 values; the app appends a 0 -> 12 zones)
+      bytes 30-32: powerArray (12 x 2 bit)
+      bytes 33-41: not read by the app – there is **no score**
+
+    The 12-zone gestureArray does not map onto the 8 ``TOOTH_AREA_NAMES``, so
+    no areas or coverage are derived; the raw arrays are kept for debugging.
+    """
+    if len(record) < T1_C3352G_RECORD_SIZE:
+        _LOGGER.debug("Oclean A1 record too short (%d bytes): %s", len(record), record.hex())
+        return {}
+    raw_hex = record[:T1_C3352G_RECORD_SIZE].hex()
+    try:
+        device_dt = _device_datetime(record[0], record[1], record[2], record[3], record[4], record[5])
+    except (ValueError, OverflowError) as err:
+        _LOGGER.debug("Oclean A1 record: invalid date (%s), raw: %s", err, raw_hex)
+        return {}
+
+    timestamp_s = int(time.mktime(device_dt.timetuple()))
+    result: dict[str, Any] = {
+        DATA_LAST_BRUSH_TIME: timestamp_s,
+        DATA_LAST_BRUSH_PNUM: int(record[6]),
+    }
+    scheduled_s = (record[7] << 8) | record[8]
+    real_s = _real_duration_s(scheduled_s, (record[9] << 8) | record[10])
+    if real_s is not None:
+        result[DATA_LAST_BRUSH_DURATION] = real_s
+    if scheduled_s > 0:
+        result[DATA_LAST_BRUSH_DURATION_SCHEDULED] = scheduled_s
+
+    pressure_ratio = list(record[11:16])
+    result[DATA_LAST_BRUSH_PRESSURE_RATIO] = pressure_ratio
+    result[DATA_LAST_BRUSH_PRESSURE_CODE] = _pressure_code(pressure_ratio)
+    result[DATA_LAST_BRUSH_GESTURE_CODE] = int(record[18])
+    result[DATA_LAST_BRUSH_GESTURE_ARRAY] = list(record[19:30]) + [0]
+    result[DATA_LAST_BRUSH_POWER_ARRAY] = (
+        _extract_nibbles(record[30]) + _extract_nibbles(record[31]) + _extract_nibbles(record[32])
+    )
+    _LOGGER.debug(
+        "Oclean A1 record parsed: ts=%d pNum=%d duration=%s scheduled=%d tz=%d gestureCode=%d "
+        "gestureArray=%s powerArray=%s pressureRatio=%s (raw: %s)",
+        timestamp_s,
+        result[DATA_LAST_BRUSH_PNUM],
+        result.get(DATA_LAST_BRUSH_DURATION, "n/a"),
+        scheduled_s,
+        record[17],
+        record[18],
+        result[DATA_LAST_BRUSH_GESTURE_ARRAY],
+        result[DATA_LAST_BRUSH_POWER_ARRAY],
+        pressure_ratio,
+        raw_hex,
+    )
+    return result
+
+
 def parse_t1_c3352g_record(
     record: bytes,
     coverage_norm_threshold: int = AREA_COVERAGE_NORM_THRESHOLD,

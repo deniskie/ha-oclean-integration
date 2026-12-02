@@ -96,6 +96,7 @@ from .const import (
 from .models import OcleanDeviceData
 from .parser import (
     T1_C3352G_RECORD_SIZE,
+    parse_a1_record,
     parse_battery,
     parse_device_settings_frame,
     parse_notification,
@@ -106,6 +107,7 @@ from .parser import (
 )
 from .program_utils import validate_program_steps
 from .protocol import (
+    A1_RECORD_MODELS,
     UNKNOWN,
     DeviceProtocol,
     allows_short_records,
@@ -1498,7 +1500,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     _t1["src"] = src
                     _t1["allow_short"] = allows_short_records(_model_id)
                     _t1["in_progress"] = True
-                    if payload[5] == 0x00:
+                    if _model_id in A1_RECORD_MODELS:
+                        # Air 1 family: own record layout (APK g/f mode 1, issue #162)
+                        _t1["parse_fn"] = parse_a1_record
+                        _parser_name = "A1"
+                    elif payload[5] == 0x00:
                         _t1["parse_fn"] = parse_y3p_stream_record
                         _parser_name = "Y3P-stream"
                     elif (collected.get(DATA_MODEL_ID) or "").startswith("OCLEANY3P"):
