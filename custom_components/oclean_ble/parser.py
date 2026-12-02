@@ -777,8 +777,11 @@ def parse_a1_record(
       bytes 30-32: powerArray (12 x 2 bit)
       bytes 33-41: not read by the app – there is **no score**
 
-    The 12-zone gestureArray does not map onto the 8 ``TOOTH_AREA_NAMES``, so
-    no areas or coverage are derived; the raw arrays are kept for debugging.
+    No areas or coverage are derived, as in the app: the profile of A1-A1D
+    has ``dentalCast = 0`` and ``hasPoint = false`` (fc/a.java), so the app
+    hides the tooth diagram (MineReportActivity.java:819) and never maps the
+    gestureArray to zones (xg/a.java:36-40). The raw arrays are kept for
+    debugging only.
     """
     if len(record) < T1_C3352G_RECORD_SIZE:
         _LOGGER.debug("Oclean A1 record too short (%d bytes): %s", len(record), record.hex())
