@@ -46,13 +46,31 @@ def test_0307_on_fbb85_is_misrouted():
     assert b.command_log[-1].outcome == "misrouted"
 
 
-def test_y3pb_ignores_0201_accepts_020e():
+def test_y3pb_0201_sets_clock_until_disconnect():  # issue #155, 2026-12-02 08:59
     b = brush("OCLEANY3PB")
     b.handle_write(WRITE_CHAR_UUID, bytes.fromhex("0201") + bytes(8))
-    assert b.clock is ClockState.NEVER_SET
-    assert b.command_log[-1].outcome == "ignored"
-    b.handle_write(WRITE_CHAR_UUID, bytes.fromhex("020e") + (1764660000).to_bytes(4, "big"))
     assert b.clock is ClockState.FULL
+    b.disconnect()
+    assert b.clock is ClockState.NEVER_SET
+
+
+def test_y3pb_020e_is_ignored():
+    b = brush("OCLEANY3PB")
+    assert b.handle_write(WRITE_CHAR_UUID, bytes.fromhex("020e") + bytes(4)) == []
+    assert b.command_log[-1].outcome == "ignored"
+
+
+def test_other_models_keep_clock_after_disconnect():
+    b = brush("OCLEANY3M")
+    b.disconnect()
+    assert b.clock is ClockState.FULL
+
+
+def test_binding_success_is_acked():
+    b = brush("OCLEANY3PB")
+    assert b.handle_write(WRITE_CHAR_UUID, bytes.fromhex("021302")) == [
+        (READ_NOTIFY_CHAR_UUID, bytes.fromhex("02134f4b"))
+    ]
 
 
 def test_0303_reports_current_battery():
@@ -80,7 +98,7 @@ def test_empty_after_clear_has_leftover_of_last_record():
 def test_record_keeps_clock_state_of_brush_time():  # issue #155: pre-calibration records stay 00 00
     b = brush("OCLEANY3PB")
     b.brush(duration=120)
-    b.handle_write(WRITE_CHAR_UUID, bytes.fromhex("020e") + (1764660000).to_bytes(4, "big"))
+    b.handle_write(WRITE_CHAR_UUID, bytes.fromhex("0201") + bytes(8))
     header = b.handle_write(SEND_BRUSH_CMD_UUID, bytes.fromhex("0307"))[0][1]
     assert b.clock is ClockState.FULL
     assert header[7:10] == b"\x00\x00\x00"

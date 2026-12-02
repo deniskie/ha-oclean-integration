@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.5.2] – 2026-12-02
+
+### Fixes
+
+- **Oclean X Pro Digital (OCLEANY3PB): connect sequence now matches the official app (issue #155).** The analysis of the official app shows that for this model it sets the clock only with the regular date/time command (`0201`), never with the timestamp command (`020E`) that v1.5.0 added, and that it confirms the binding (`0213 02`) on every connection. The integration now does exactly the same. With v1.5.1 the Y3PB delivers its sessions again, but they still carried month 0 and were rejected: the brush seems to lose its clock between connections. Whether the binding confirmation fixes that is unconfirmed – please report back if your Y3PB still imports no sessions.
+
 ## [v1.5.1] – 2026-12-02
 
 ### Fixes

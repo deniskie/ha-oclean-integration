@@ -89,3 +89,4 @@ class FakeBleakClient:
     async def _disconnect(self) -> None:
         self.is_connected = False
         self._handlers.clear()
+        self.brush.disconnect()

@@ -75,11 +75,23 @@ async def test_session_is_imported_with_its_time(model):
     assert times(r) == [int(s.when.timestamp())]
 
 
+async def test_y3pb_sends_app_identical_sequence():  # issue #155, APK 4.0.8 g/g.java
+    b = fake("OCLEANY3PB")
+    await run_fake_poll(make_known_coordinator("OCLEANY3PB"), b)
+    sent = [w.data[:2].hex() for w in b.command_log]
+    assert "020e" not in sent
+    assert sent.index("0201") < sent.index("0213")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="#155: OCLEANY3PB loses its clock between connections (2026-12-02 08:59); "
+    "whether 0213 02 (v1.5.2) keeps it is unconfirmed, so the fake does not model a fix",
+)
 async def test_y3pb_session_after_calibration_imports_with_correct_date():  # issue #155
     b = fake("OCLEANY3PB")
     coord = make_known_coordinator("OCLEANY3PB")
-    await run_fake_poll(coord, b)  # calibrates via 020E
-    assert b.clock is ClockState.FULL
+    await run_fake_poll(coord, b)  # calibrates via 0201, then disconnects
     s = b.brush(duration=180, score=66)
     r = await run_fake_poll(coord, b)
     assert times(r) == [int(s.when.timestamp())]
@@ -89,7 +101,6 @@ async def test_session_brushed_before_calibration_is_not_imported():  # Review F
     b = fake("OCLEANY3PB")
     b.brush(duration=180)  # stored with month/day 0
     r = await run_fake_poll(make_known_coordinator("OCLEANY3PB"), b)
-    assert b.clock is ClockState.FULL
     assert r.imported == []
 
 

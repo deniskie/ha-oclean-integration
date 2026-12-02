@@ -24,7 +24,7 @@ _HEADER_SIZE = len(_HEADER_PREFIX) + 2  # + record count (2 bytes BE)
 class ClockState(enum.Enum):
     """What the brush's clock can stamp into a record."""
 
-    NEVER_SET = "never_set"  # month/day 0 (Y3PB before 020E, issue #155)
+    NEVER_SET = "never_set"  # month/day 0 (Y3PB between connections, issue #155)
     NO_YEAR = "no_year"  # RTC runs, year byte 0x00 (Y3/Y3P before an app sync)
     FULL = "full"  # year byte = year - 2000
 

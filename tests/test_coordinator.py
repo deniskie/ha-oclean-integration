@@ -3528,11 +3528,15 @@ class TestT1ShortRecordReassembly:
 
 
 # ---------------------------------------------------------------------------
-# OCLEANY3PB additional 020E timestamp calibration (issue #155)
+# OCLEANY3PB: app-identical connect sequence 0201 + 0213 02 (issue #155)
 # ---------------------------------------------------------------------------
 
 
-class TestY3pbTimestampCalibration:
+class TestY3pbBindingConfirmation:
+    """APK 4.0.8 g/g.java (OCLEAN_0003): calibrationTime -> B() -> L("") -> 0201,
+    setBindingSuccess(true) -> i0() -> 0213 + p(true)=0x02, on every connection.
+    The handler has no 020E at all."""
+
     async def _written(self, model_id):
         from custom_components.oclean_ble.protocol import protocol_for_model
 
@@ -3541,23 +3545,29 @@ class TestY3pbTimestampCalibration:
         coord._protocol = protocol_for_model(model_id)
         client = _make_bleak_client()
         client.write_gatt_char = AsyncMock()
-        with patch("custom_components.oclean_ble.coordinator.time.time", return_value=1_792_749_697):
-            await coord._calibrate_time(client)
-        return [bytes(c.args[1]) for c in client.write_gatt_char.call_args_list]
+        await coord._calibrate_time(client)
+        return [(c.args[0], bytes(c.args[1])) for c in client.write_gatt_char.call_args_list]
 
     @pytest.mark.asyncio
-    async def test_y3pb_gets_0201_then_020e(self):
+    async def test_y3pb_gets_0201_then_binding_success(self):
+        from custom_components.oclean_ble.const import WRITE_CHAR_UUID
+
         cmds = await self._written("OCLEANY3PB")
-        assert len(cmds) == 2
-        assert cmds[0][:2] == bytes.fromhex("0201")
-        assert len(cmds[0]) == 10
-        assert cmds[1] == bytes.fromhex("020E") + (1_792_749_697).to_bytes(4, "big")
+        assert [uuid for uuid, _ in cmds] == [WRITE_CHAR_UUID, WRITE_CHAR_UUID]
+        assert cmds[0][1][:2] == bytes.fromhex("0201")
+        assert len(cmds[0][1]) == 10
+        assert cmds[1][1] == bytes.fromhex("021302")
+
+    @pytest.mark.asyncio
+    async def test_y3pb_never_gets_020e(self):
+        cmds = await self._written("OCLEANY3PB")
+        assert not any(data[:2] == bytes.fromhex("020E") for _, data in cmds)
 
     @pytest.mark.asyncio
     async def test_other_type1_models_only_get_0201(self):
         cmds = await self._written("OCLEANY3M")
         assert len(cmds) == 1
-        assert cmds[0][:2] == bytes.fromhex("0201")
+        assert cmds[0][1][:2] == bytes.fromhex("0201")
 
     @pytest.mark.asyncio
     async def test_y3pb_second_write_failure_swallowed(self):
@@ -3571,10 +3581,10 @@ class TestY3pbTimestampCalibration:
         await coord._calibrate_time(client)
         assert client.write_gatt_char.await_count == 2
 
-    def test_needs_timestamp_calibration(self):
-        from custom_components.oclean_ble.protocol import needs_timestamp_calibration
+    def test_needs_binding_confirmation(self):
+        from custom_components.oclean_ble.protocol import needs_binding_confirmation
 
-        assert needs_timestamp_calibration("OCLEANY3PB")
-        assert not needs_timestamp_calibration("OCLEANY3P")
-        assert not needs_timestamp_calibration(None)
-        assert not needs_timestamp_calibration("")
+        assert needs_binding_confirmation("OCLEANY3PB")
+        assert not needs_binding_confirmation("OCLEANY3P")
+        assert not needs_binding_confirmation(None)
+        assert not needs_binding_confirmation("")

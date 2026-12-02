@@ -101,3 +101,11 @@ async def test_calls_are_recorded_and_disconnect_clears_connection():
     assert c.services.get_characteristic(WRITE_CHAR_UUID) is None
     await c.disconnect()
     assert not c.is_connected
+
+
+async def test_disconnect_reaches_the_brush():
+    b = FakeOcleanBrush(PROFILES["OCLEANY3PB"])
+    c = FakeBleakClient(b)
+    await c.write_gatt_char(WRITE_CHAR_UUID, bytes.fromhex("0201") + bytes(8))
+    await c.disconnect()
+    assert b.clock.value == "never_set"
