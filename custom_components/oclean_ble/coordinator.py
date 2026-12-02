@@ -95,7 +95,13 @@ from .parser import (
     split_t1_records,
 )
 from .program_utils import validate_program_steps
-from .protocol import UNKNOWN, DeviceProtocol, is_known_model, protocol_for_model
+from .protocol import (
+    UNKNOWN,
+    DeviceProtocol,
+    is_known_model,
+    needs_timestamp_calibration,
+    protocol_for_model,
+)
 from .statistics import import_new_sessions
 
 _LOGGER = logging.getLogger(__name__)
@@ -1710,9 +1716,22 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 tz_idx,
             )
         else:
-            timestamp = int(time.time())
-            cal_cmd = CMD_CALIBRATE_TIME_PREFIX + struct.pack(">I", timestamp)
-            self._log.debug("time calibration sent (ts=%d)", timestamp)
+            cal_cmd = self._timestamp_calibration_cmd()
+        await self._write_calibration(client, cal_cmd)
+
+        # Some TYPE1 models ignore 0201 and only accept 020E + timestamp (issue #155).
+        model_id = self._last_raw.get(DATA_MODEL_ID)
+        if self._protocol.uses_t1_calibration and needs_timestamp_calibration(model_id):
+            self._log.debug("additional 020E timestamp calibration for %s", model_id)
+            await self._write_calibration(client, self._timestamp_calibration_cmd())
+
+    def _timestamp_calibration_cmd(self) -> bytes:
+        """Return 020E + 4-byte big-endian Unix timestamp (mo5289B / m25m)."""
+        timestamp = int(time.time())
+        self._log.debug("time calibration sent (ts=%d)", timestamp)
+        return CMD_CALIBRATE_TIME_PREFIX + struct.pack(">I", timestamp)
+
+    async def _write_calibration(self, client: BleakClient, cal_cmd: bytes) -> None:
         try:
             await client.write_gatt_char(self._protocol.write_char, cal_cmd, response=True)
         except Exception as err:  # noqa: BLE001
