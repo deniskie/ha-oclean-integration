@@ -16,6 +16,7 @@ from .const import (
     DATA_AREA_REMIND,
     DATA_BATTERY,
     DATA_BRUSH_HEAD_DAYS,
+    DATA_BRUSH_HEAD_MAX_DAYS,
     DATA_BRUSH_HEAD_USAGE,
     DATA_BRUSH_MODE,
     DATA_LAST_BRUSH_AREAS,
@@ -1279,6 +1280,8 @@ def parse_device_settings_frame(data: bytes) -> dict[str, Any]:
     if len(data) > 23:
         result[DATA_OVER_PRESSURE] = data[22] != 0
         result[DATA_AREA_REMIND] = data[23] != 0
+    if len(data) >= 27:
+        result[DATA_BRUSH_HEAD_MAX_DAYS] = int.from_bytes(data[25:27], "big")
     if len(data) >= 31:
         result[DATA_BRUSH_HEAD_DAYS] = int.from_bytes(data[27:29], "big")
         result[DATA_BRUSH_HEAD_USAGE] = int.from_bytes(data[29:31], "big")

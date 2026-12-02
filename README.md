@@ -25,10 +25,10 @@ Connects via Bluetooth every 5 minutes (configurable), reads your brushing sessi
 | Device | Model ID | Status | Notes |
 |--------|----------|--------|-------|
 | Oclean X | OCLEANY3M | ✅ Tested | Battery, score, time, duration and programme confirmed. |
-| Oclean X (HW variant) | OCLEANY3MH | ✅ Tested | Score, time, duration and programme confirmed (issue #19). |
+| Oclean X (HW variant) | OCLEANY3MH | ✅ Tested | Score, tooth zones, time, duration and programme confirmed (issue #19). |
 | Oclean Air 1 | OCLEANA1 | ✅ Tested | Battery only – this model does not report sessions over Bluetooth. |
-| Oclean X Pro | OCLEANY3 | ⚠️ Partial | Session import implemented; real-device confirmation pending. |
-| Oclean X Pro Elite | OCLEANY3P | ⚠️ Partial | Score and tooth zones read from the session record; full field confirmation pending. |
+| Oclean X Pro | OCLEANY3 | ✅ Tested | Score, tooth zones, time and duration confirmed over 17 sessions (issue #109). |
+| Oclean X Pro Elite | OCLEANY3P | ✅ Tested | Score, tooth zones, time, duration and programme confirmed (issues #49, #72). |
 | Oclean X Pro Elite (X) | OCLEANY3X | ⚠️ Partial | Coverage, brush-head counters and settings handled as in the app (issues #110, #154). |
 | Oclean X Pro Digital | OCLEANY3PB | ⚠️ Partial | Sessions brushed between polls may arrive without a date – under investigation (issue #155). |
 | Oclean X Pro 20 | OCLEANX20 | ⚠️ Partial | Time and duration confirmed; further fields pending. |
@@ -113,10 +113,8 @@ Entity IDs follow `<platform>.<device_name>_<suffix>`; `<device_name>` is the na
 | Brush Scheme | select | `_brush_scheme` | Sets the brushing programme on the brush; includes your [custom programmes](#custom-brushing-programmes). Only offered for explicitly supported models | ⚠️ |
 | Area Reminder | switch | `_area_reminder` | Zone-change reminder on the brush; state read back from the brush where supported | ⚠️ |
 | Over-Pressure Alert | switch | `_over_pressure_alert` | Over-pressure alert on the brush; state read back from the brush where supported | ⚠️ |
-| Brushing Reminder | switch | `_brushing_reminder` | Brushing reminder on the brush (state kept in HA, no read-back) | ⚠️ |
-| Auto Power-Off Timer | switch | `_auto_power_off_timer` | Automatic power-off on the brush (state kept in HA, no read-back) | ⚠️ |
-| Brush Head Max Lifetime | number | `_brush_head_max_lifetime` | Days until HA shows a brush-head replacement reminder | ⚠️ |
-| Reset Brush Head | button | `_reset_brush_head` | Resets the brush-head counter on the brush and in HA | ⚠️ |
+| Brush Head Lifetime | number | `_brush_head_lifetime` | Brush-head lifetime stored on the brush (days); read back from the brush where it reports a plausible value. Not available on the Air 1 family, whose app has no such setting | ⚠️ |
+| Reset Brush Head | button | `_reset_brush_head` | Resets the brush-head counter on the brush; HA resets its own counter only after the brush confirms (as in the app) | ⚠️ |
 | Sync Time | button | `_sync_time` | Sets the brush clock to HA's time (also done on every poll) | ✅ |
 | Update Now | button | `_update_now` | Polls the brush immediately (same as the `oclean_ble.poll` action) | ✅ |
 
@@ -190,7 +188,7 @@ data:
 ```
 
 - 1–8 steps; `gear` 1–41 (1–32 Clean, 33–36 Whitening, 37–40 Massage), `duration` 1–255 s.
-- Custom programmes get numbers from 120 upwards, so they never collide with a preset. Pass an existing `pnum` to overwrite one.
+- New custom programmes get numbers from 230 upwards – the range the official app uses for its own custom programmes, so they never collide with a preset. Programmes created before v1.5.3 (120–229) keep working. Pass an existing `pnum` to overwrite one.
 - `oclean_ble.delete_custom_program` (with `pnum`) removes one. The select's `programs` attribute lists all presets and custom programmes.
 - `oclean_ble.set_custom_scheme` (`entry_id`, `pnum`, `steps`) writes a programme directly to one brush without storing it.
 
@@ -246,7 +244,8 @@ While enabled, the integration writes `oclean_ble.log` next to `configuration.ya
 
 ## Roadmap
 
-- [ ] Confirm zone / pressure / programme fields on X Pro (OCLEANY3) and X Pro Elite (OCLEANY3P) with real-device logs
+- [x] Confirm score and tooth zones on X Pro (OCLEANY3) and X Pro Elite (OCLEANY3P) with real-device logs
+- [ ] Confirm brush-head counters and settings read from the brush (needs a v1.5.2+ log)
 - [ ] Validate real-time zone guidance on K3-series devices
 - [ ] Publish to the HACS default repository
 - [ ] Decode remaining unknown fields in session data

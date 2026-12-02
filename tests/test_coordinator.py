@@ -1844,29 +1844,6 @@ class TestHardwareBrushHeadCounter:
         assert result[DATA_BRUSH_HEAD_USAGE] == 12
         assert coord._brush_head_sw_count == 12
 
-    @pytest.mark.asyncio
-    async def test_sw_counter_reset_on_brush_head_reset(self):
-        """async_reset_brush_head must reset SW counter to 0."""
-        coord = _make_coordinator()
-        coord._store_loaded = True
-        coord._brush_head_sw_count = 7
-        client = _make_bleak_client()
-        client.write_gatt_char = AsyncMock()
-
-        with (
-            patch("custom_components.oclean_ble.coordinator.bluetooth") as bt_mock,
-            patch(
-                "custom_components.oclean_ble.coordinator.establish_connection",
-                new_callable=AsyncMock,
-                return_value=client,
-            ),
-            patch("custom_components.oclean_ble.coordinator.asyncio.sleep", new_callable=AsyncMock),
-        ):
-            bt_mock.async_last_service_info.return_value = _make_service_info()
-            await coord.async_reset_brush_head()
-
-        assert coord._brush_head_sw_count == 0
-
 
 # ---------------------------------------------------------------------------
 # DIS cache – fresh read when never read or expired (> 24 h)
@@ -2651,35 +2628,7 @@ class TestPollReceiveBrushFallback:
             await coord._poll_receive_brush_fallback(client, handler, session_received)
 
 
-# ---------------------------------------------------------------------------
-# async_reset_brush_head – brush head counter reset
-# ---------------------------------------------------------------------------
-
-
-class TestAsyncResetBrushHead:
-    @pytest.mark.asyncio
-    async def test_reset_sends_command(self):
-        """async_reset_brush_head must send CMD_CLEAR_BRUSH_HEAD to the device."""
-        from custom_components.oclean_ble.const import CMD_CLEAR_BRUSH_HEAD, WRITE_CHAR_UUID
-
-        coord = _make_coordinator()
-        coord._store_loaded = True
-        client = _make_bleak_client()
-
-        with (
-            patch("custom_components.oclean_ble.coordinator.bluetooth") as bt_mock,
-            patch(
-                "custom_components.oclean_ble.coordinator.establish_connection",
-                new_callable=AsyncMock,
-                return_value=client,
-            ),
-            patch("custom_components.oclean_ble.coordinator.asyncio.sleep", new_callable=AsyncMock),
-            patch.object(coord, "_save_store", new_callable=AsyncMock),
-        ):
-            bt_mock.async_last_service_info.return_value = _make_service_info()
-            await coord.async_reset_brush_head()
-
-        client.write_gatt_char.assert_called_once_with(WRITE_CHAR_UUID, CMD_CLEAR_BRUSH_HEAD, response=True)
+# async_reset_brush_head: see tests/test_apk_derived_writes.py (fake brush with 020F ACK)
 
 
 # ---------------------------------------------------------------------------

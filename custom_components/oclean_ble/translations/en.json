@@ -66,12 +66,6 @@
       },
       "over_pressure": {
         "name": "Over-Pressure Alert"
-      },
-      "remind_switch": {
-        "name": "Brushing Reminder"
-      },
-      "running_switch": {
-        "name": "Auto Power-Off Timer"
       }
     },
     "number": {

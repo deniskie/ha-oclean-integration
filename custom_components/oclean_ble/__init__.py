@@ -31,6 +31,7 @@ from .const import (
     SERVICE_SET_CUSTOM_SCHEME,
 )
 from .coordinator import OcleanCoordinator
+from .program_utils import LEGACY_MIN_CUSTOM_PNUM, MAX_CUSTOM_PNUM
 from .programs import CustomProgramStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -303,7 +304,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             DOMAIN,
             SERVICE_DELETE_CUSTOM_PROGRAM,
             _handle_delete_custom_program,
-            schema=vol.Schema({vol.Required("pnum"): vol.All(vol.Coerce(int), vol.Range(min=120, max=255))}),
+            schema=vol.Schema(
+                {
+                    vol.Required("pnum"): vol.All(
+                        vol.Coerce(int), vol.Range(min=LEGACY_MIN_CUSTOM_PNUM, max=MAX_CUSTOM_PNUM)
+                    )
+                }
+            ),
         )
 
     # Initial poll: best-effort and NON-BLOCKING.  Awaiting async_refresh() here

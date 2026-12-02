@@ -66,12 +66,6 @@
       },
       "over_pressure": {
         "name": "Alerta de sobrepresión"
-      },
-      "remind_switch": {
-        "name": "Recordatorio de cepillado"
-      },
-      "running_switch": {
-        "name": "Apagado automático"
       }
     },
     "number": {

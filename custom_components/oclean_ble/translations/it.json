@@ -166,12 +166,6 @@
       },
       "over_pressure": {
         "name": "Avviso pressione eccessiva"
-      },
-      "remind_switch": {
-        "name": "Promemoria spazzolamento"
-      },
-      "running_switch": {
-        "name": "Timer spegnimento automatico"
       }
     },
     "number": {

@@ -6,6 +6,7 @@ from homeassistant.components.switch import SwitchEntity, SwitchEntityDescriptio
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_DEVICE_NAME, CONF_MAC_ADDRESS, DOMAIN
@@ -28,17 +29,13 @@ SWITCH_DESCRIPTIONS: tuple[SwitchEntityDescription, ...] = (
         name="Over-Pressure Alert",
         icon="mdi:alert-circle-outline",
     ),
-    SwitchEntityDescription(
-        key="remind_switch",
-        name="Brushing Reminder",
-        icon="mdi:bell-ring-outline",
-    ),
-    SwitchEntityDescription(
-        key="running_switch",
-        name="Auto Power-Off Timer",
-        icon="mdi:timer-off-outline",
-    ),
 )
+
+# "Brushing Reminder" (0239) and "Auto Power-Off Timer" (0240) were removed: APK
+# 4.0.8 sends these commands only to BAIYAO_W1 (g/i.java mode 2), never to a model
+# this integration supports, so the switches had no effect. Their registry entries
+# are deleted on setup so they do not linger as "unavailable".
+_RETIRED_SWITCH_KEYS = ("remind_switch", "running_switch")
 
 
 async def async_setup_entry(
@@ -50,6 +47,11 @@ async def async_setup_entry(
     coordinator: OcleanCoordinator = hass.data[DOMAIN][entry.entry_id]
     mac = entry.data[CONF_MAC_ADDRESS]
     device_name = entry.data.get(CONF_DEVICE_NAME, "Oclean")
+    registry = er.async_get(hass)
+    for key in _RETIRED_SWITCH_KEYS:
+        entity_id = registry.async_get_entity_id("switch", DOMAIN, f"{mac}_{key}")
+        if entity_id is not None:
+            registry.async_remove(entity_id)
     async_add_entities(OcleanSwitch(coordinator, description, mac, device_name) for description in SWITCH_DESCRIPTIONS)
 
 
@@ -77,14 +79,10 @@ class OcleanSwitch(OcleanEntity, SwitchEntity):
     _KEY_TO_PROP = {
         "area_remind": "area_remind",
         "over_pressure": "over_pressure",
-        "remind_switch": "remind_switch",
-        "running_switch": "running_switch",
     }
     _KEY_TO_SETTER = {
         "area_remind": "async_set_area_remind",
         "over_pressure": "async_set_over_pressure",
-        "remind_switch": "async_set_remind_switch",
-        "running_switch": "async_set_running_switch",
     }
 
     @property

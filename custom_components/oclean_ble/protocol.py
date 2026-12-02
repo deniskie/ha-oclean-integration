@@ -43,6 +43,9 @@ class DeviceProtocol:
                              payload (Type-1 / Type-Z1 format, mo5292L in APK).  False
                              uses the 020E + 4-byte big-endian Unix timestamp (Type-0
                              default).
+        brush_head_max_little_endian: 0217 writes its uint16 little-endian
+                             (APK 4.0.8 g/f mode 2, OCLEAN_Y5); every other
+                             handler that supports 0217 uses big-endian.
     """
 
     name: str
@@ -51,6 +54,7 @@ class DeviceProtocol:
     supports_pagination: bool
     write_char: str = WRITE_CHAR_UUID
     uses_t1_calibration: bool = False
+    brush_head_max_little_endian: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -98,7 +102,7 @@ TYPE1 = DeviceProtocol(
 #: Notify characteristics: fbb86 + fbb90 (fbb89 is write-only, subscribe fails).
 #: Time calibration uses the TYPE1 format (0201 + 8-byte datetime, mo5292L).
 #: Area-remind command: 0209 + byte (mo5305l0, same for all modes in C3350f).
-#: Brush-head-max-days: 0217 + 2-byte LE short (mo5345x mode=1).
+#: Brush-head-max-days: 0217 + 2-byte LE short (APK 4.0.8 g/f.java:1612, mode 2).
 TYPE_Z1 = DeviceProtocol(
     name="Type-Z1",
     notify_chars=(READ_NOTIFY_CHAR_UUID, RECEIVE_BRUSH_UUID),
@@ -110,6 +114,7 @@ TYPE_Z1 = DeviceProtocol(
     supports_pagination=False,
     write_char=WRITE_CHAR_UUID,
     uses_t1_calibration=True,
+    brush_head_max_little_endian=True,
 )
 
 #: Legacy – Oclean Air 1 / OCLEANA1
@@ -333,3 +338,16 @@ def format_hw_revision(hw_revision: str | None) -> str | None:
         return hw_revision
     rest = "".join(f"{ord(ch):02X}" for ch in hw_revision[4:])
     return f"HH {code} {rest}".rstrip()
+
+
+#: Models whose app handler has no 0217 (brush-head max lifetime) command: the Air 1
+#: family runs on g/f mode 1 (A1-A1d) and g/e mode 1 (A1e/A1f); both fall back to
+#: g/d.x(), which sends nothing (APK 4.0.8 i/a.java + i/d.java).
+NO_BRUSH_HEAD_MAX_MODELS: frozenset[str] = frozenset(
+    {"OCLEANA1", "OCLEANA1a", "OCLEANA1b", "OCLEANA1c", "OCLEANA1d", "OCLEANA1e", "OCLEANA1f"}
+)
+
+
+def supports_brush_head_max(model_id: str | None) -> bool:
+    """True unless the model is known to lack the 0217 command (unknown models keep it)."""
+    return model_id not in NO_BRUSH_HEAD_MAX_MODELS
