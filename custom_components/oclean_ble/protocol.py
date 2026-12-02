@@ -293,6 +293,17 @@ def needs_binding_confirmation(model_id: str | None) -> bool:
     return bool(model_id) and model_id in BINDING_CONFIRM_MODELS
 
 
+#: Models whose device clock is read (``0302``) before ``0201`` on every poll, to
+#: see whether the brush keeps its clock between connections (issue #155,
+#: diagnostic). The app does not do this read.
+CLOCK_PROBE_MODELS: frozenset[str] = frozenset({"OCLEANY3PB"})
+
+
+def needs_clock_probe(model_id: str | None) -> bool:
+    """True if *model_id* gets the pre-calibration clock read (issue #155)."""
+    return bool(model_id) and model_id in CLOCK_PROBE_MODELS
+
+
 def is_known_model(model_id: str | None) -> bool:
     """True if the model ID is explicitly mapped (not just the TYPE1 fallback).
 

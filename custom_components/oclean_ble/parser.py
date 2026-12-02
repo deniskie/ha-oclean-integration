@@ -1368,6 +1368,19 @@ def parse_device_settings_frame(data: bytes) -> dict[str, Any]:
     if len(data) >= 31:
         result[DATA_BRUSH_HEAD_DAYS] = int.from_bytes(data[27:29], "big")
         result[DATA_BRUSH_HEAD_USAGE] = int.from_bytes(data[29:31], "big")
+    if len(data) >= 22:
+        # Diagnostic for issue #155: the brush's own clock at the time of the reply.
+        clock = data[16:22]
+        _LOGGER.debug(
+            "Oclean 0302 device clock: %04d-%02d-%02d %02d:%02d:%02d (raw %s)",
+            2000 + clock[0],
+            clock[1],
+            clock[2],
+            clock[3],
+            clock[4],
+            clock[5],
+            clock.hex(),
+        )
     _LOGGER.debug("Oclean 0302 settings frame parsed: %s", result)
     return result
 
