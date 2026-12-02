@@ -79,3 +79,22 @@ async def run_fake_poll(coord: OcleanCoordinator, brush: FakeOcleanBrush) -> Pol
             for p in timing_patches:
                 p.stop()
     return result
+
+
+async def run_fake_action(coord: OcleanCoordinator, brush: FakeOcleanBrush, action: Any) -> FakeBleakClient | None:
+    """Run a coordinator write action (``action(coord)`` coroutine) against *brush*."""
+    clients: list[FakeBleakClient] = []
+
+    async def _connect(*_args: Any, **_kwargs: Any) -> FakeBleakClient:
+        clients.append(FakeBleakClient(brush))
+        return clients[-1]
+
+    with (
+        patch(f"{_MOD}.bluetooth") as bt_mock,
+        patch(f"{_MOD}.establish_connection", side_effect=_connect),
+        patch(f"{_MOD}.asyncio.sleep", side_effect=_yield_once),
+        patch.object(coord, "_save_store", new=AsyncMock()),
+    ):
+        bt_mock.async_last_service_info.return_value = make_service_info(coord._mac)
+        await action(coord)
+    return clients[-1] if clients else None

@@ -113,10 +113,8 @@ Entity IDs follow `<platform>.<device_name>_<suffix>`; `<device_name>` is the na
 | Brush Scheme | select | `_brush_scheme` | Sets the brushing programme on the brush; includes your [custom programmes](#custom-brushing-programmes). Only offered for explicitly supported models | ⚠️ |
 | Area Reminder | switch | `_area_reminder` | Zone-change reminder on the brush; state read back from the brush where supported | ⚠️ |
 | Over-Pressure Alert | switch | `_over_pressure_alert` | Over-pressure alert on the brush; state read back from the brush where supported | ⚠️ |
-| Brushing Reminder | switch | `_brushing_reminder` | Brushing reminder on the brush (state kept in HA, no read-back) | ⚠️ |
-| Auto Power-Off Timer | switch | `_auto_power_off_timer` | Automatic power-off on the brush (state kept in HA, no read-back) | ⚠️ |
-| Brush Head Lifetime | number | `_brush_head_lifetime` | Days until HA shows a brush-head replacement reminder | ⚠️ |
-| Reset Brush Head | button | `_reset_brush_head` | Resets the brush-head counter on the brush and in HA | ⚠️ |
+| Brush Head Lifetime | number | `_brush_head_lifetime` | Brush-head lifetime stored on the brush (days); read back from the brush where it reports a plausible value. Not available on the Air 1 family, whose app has no such setting | ⚠️ |
+| Reset Brush Head | button | `_reset_brush_head` | Resets the brush-head counter on the brush; HA resets its own counter only after the brush confirms (as in the app) | ⚠️ |
 | Sync Time | button | `_sync_time` | Sets the brush clock to HA's time (also done on every poll) | ✅ |
 | Update Now | button | `_update_now` | Polls the brush immediately (same as the `oclean_ble.poll` action) | ✅ |
 
@@ -190,7 +188,7 @@ data:
 ```
 
 - 1–8 steps; `gear` 1–41 (1–32 Clean, 33–36 Whitening, 37–40 Massage), `duration` 1–255 s.
-- Custom programmes get numbers from 120 upwards, so they never collide with a preset. Pass an existing `pnum` to overwrite one.
+- New custom programmes get numbers from 230 upwards – the range the official app uses for its own custom programmes, so they never collide with a preset. Programmes created before v1.5.3 (120–229) keep working. Pass an existing `pnum` to overwrite one.
 - `oclean_ble.delete_custom_program` (with `pnum`) removes one. The select's `programs` attribute lists all presets and custom programmes.
 - `oclean_ble.set_custom_scheme` (`entry_id`, `pnum`, `steps`) writes a programme directly to one brush without storing it.
 

@@ -182,6 +182,25 @@ Areas are parsed from record bytes 23-30 (the APK `gestureArray` field) by **all
 
 **0302 settings are a '#'-framed multi-packet reply (issue #154, v1.5.2).** Every APK handler reassembles 0302 via `w/a.java`: first packet `0302 23 LL` + data, continuation packets `0302` + data, LL−2 data bytes in total. Offsets in the data (same in g/e, g/f, g/g, g/i): 11 pNum, 14-15 headUsedTimeLong, 16-21 device clock, 22 overPressure, 23 areaRemind, 24 tz, 25-26 headMaxTimeLong, 27-28 headUsedDays, 29-30 headUsedTimes, 31 deviceLanguage. **No battery byte** (the `0x23` that once read as 35 % is the `#`). The coordinator reassembles it (`parse_device_settings_frame`) and sets the area-remind / over-pressure switch states from it. Golden data: OCLEANA1a (#161, 26 bytes), OCLEANY3PB second packet (#155).
 
+**Write commands checked against APK 4.0.8 (v1.5.3).**
+- `0239`/`0240` (remind / running switch) are sent only by `g/i` mode 2 (BAIYAO_W1), so the integration has no such switches; old entities are deleted on setup.
+- `020F` brush-head reset: the app waits for a `020F` + `"OK"` reply on fbb86 (`g/b.java:71-96`, error 0x51 on timeout, 0x4e on a non-OK reply). The coordinator does the same, `BRUSH_HEAD_RESET_ACK_TIMEOUT`.
+- `0217` brush-head max: uint16 big-endian in `g/e` mode 0, `g/g`, `g/i` modes 0/1. It is little-endian only in `g/f` mode 2 (OCLEANY5), see `brush_head_max_little_endian`. The Air 1 family (`g/f` mode 1, `g/e` mode 1) has no 0217 (`NO_BRUSH_HEAD_MAX_MODELS`). Readback is 0302 data bytes 25-26 (`headMaxTimeLong`, unit unstated), taken only within 30-365.
+- Custom programme pNums: the app treats `pNum < 230` as a preset and `>= 230` as DIY (`og/a.java:110`). New custom programmes are allocated from 230; pre-1.5.3 ones (120-229) stay valid.
+- Handler map (`i/a.java` switch with `i/d.java` ordinals):
+
+  | Handler | Devices |
+  |---|---|
+  | `g/i` mode 1 | Y3, Y3S, Y3T, Y3M family, Y3N, Y3D*, R3L |
+  | `g/i` mode 0 | 0004, 000B |
+  | `g/i` mode 2 | BAIYAO_W1 |
+  | `g/e` mode 0 | Y3P, Y3PD, 0001 |
+  | `g/e` mode 1 | A1E, A1F |
+  | `g/f` mode 1 | A1–A1D |
+  | `g/f` mode 2 | Y5 |
+  | `g/f` mode 0 | 0002 |
+  | `g/g` | 0003, 000A |
+
 **Duration Rating (v1.5.2)** = today's total brushing time / 240 s (APK MineReportModel: a *daily* timeLongRatio), tracked by `_add_daily_brush_time` and persisted; it is not a per-session value.
 
 **Other record fields analysed from the APK (2026-06-16):**

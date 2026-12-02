@@ -23,7 +23,7 @@ from .const import (
     PROGRAMS_STORAGE_VERSION,
     SIGNAL_PROGRAMS_UPDATED,
 )
-from .program_utils import MIN_CUSTOM_PNUM, next_free_pnum, validate_program_steps
+from .program_utils import APP_DIY_MIN_PNUM, next_free_pnum, validate_program_steps
 
 
 class CustomProgramStore:
@@ -69,8 +69,9 @@ class CustomProgramStore:
     ) -> int:
         """Create or overwrite a programme; return its pnum.
 
-        pnum None or 0 -> allocate the next free pnum >= 120. An explicit pnum
-        must be >= 120 (presets are immutable). Validates steps and name, then
+        pnum None or 0 -> allocate the next free pnum >= 230 (the app's DIY range).
+        An explicit pnum must be >= 230 or an existing programme (pre-1.5.3
+        programmes live at 120-229); presets are immutable. Validates steps and name, then
         persists and fires SIGNAL_PROGRAMS_UPDATED.
         """
         validate_program_steps(steps)
@@ -80,8 +81,8 @@ class CustomProgramStore:
             pnum = next_free_pnum(self._programs)
         else:
             pnum = int(pnum)
-            if pnum < MIN_CUSTOM_PNUM:
-                raise ValueError(f"custom pnum must be >= {MIN_CUSTOM_PNUM} (presets are immutable)")
+            if pnum < APP_DIY_MIN_PNUM and pnum not in self._programs:
+                raise ValueError(f"custom pnum must be >= {APP_DIY_MIN_PNUM} (presets are immutable)")
         self._programs[pnum] = {
             "name": name.strip(),
             "steps": [(int(g), int(d)) for g, d in steps],

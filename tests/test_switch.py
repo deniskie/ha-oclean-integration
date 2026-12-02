@@ -1,4 +1,4 @@
-"""Tests for switch.py – all four Oclean switch entities."""
+"""Tests for switch.py – the Oclean switch entities."""
 
 from __future__ import annotations
 
@@ -22,13 +22,9 @@ def _make_coordinator(**props):
     # Default all properties to None
     coord.area_remind = props.get("area_remind")
     coord.over_pressure = props.get("over_pressure")
-    coord.remind_switch = props.get("remind_switch")
-    coord.running_switch = props.get("running_switch")
     # Async setters
     coord.async_set_area_remind = AsyncMock()
     coord.async_set_over_pressure = AsyncMock()
-    coord.async_set_remind_switch = AsyncMock()
-    coord.async_set_running_switch = AsyncMock()
     return coord
 
 
@@ -44,20 +40,10 @@ def _make_switch(key, **coord_props):
 
 
 class TestSwitchDescriptions:
-    def test_four_descriptions_defined(self):
-        assert len(SWITCH_DESCRIPTIONS) == 4
-
     def test_all_keys(self):
+        """0239/0240 are gone: the app sends them only to BAIYAO_W1 (APK 4.0.8 g/i.java:481,537)."""
         keys = {d.key for d in SWITCH_DESCRIPTIONS}
-        assert keys == {"area_remind", "over_pressure", "remind_switch", "running_switch"}
-
-    def test_remind_switch_icon(self):
-        desc = next(d for d in SWITCH_DESCRIPTIONS if d.key == "remind_switch")
-        assert desc.icon == "mdi:bell-ring-outline"
-
-    def test_running_switch_icon(self):
-        desc = next(d for d in SWITCH_DESCRIPTIONS if d.key == "running_switch")
-        assert desc.icon == "mdi:timer-off-outline"
+        assert keys == {"area_remind", "over_pressure"}
 
 
 # ---------------------------------------------------------------------------
@@ -66,17 +52,17 @@ class TestSwitchDescriptions:
 
 
 class TestOcleanSwitchIsOn:
-    @pytest.mark.parametrize("key", ["area_remind", "over_pressure", "remind_switch", "running_switch"])
+    @pytest.mark.parametrize("key", ["area_remind", "over_pressure"])
     def test_is_on_none_by_default(self, key):
         switch, _ = _make_switch(key)
         assert switch.is_on is None
 
-    @pytest.mark.parametrize("key", ["area_remind", "over_pressure", "remind_switch", "running_switch"])
+    @pytest.mark.parametrize("key", ["area_remind", "over_pressure"])
     def test_is_on_true(self, key):
         switch, _ = _make_switch(key, **{key: True})
         assert switch.is_on is True
 
-    @pytest.mark.parametrize("key", ["area_remind", "over_pressure", "remind_switch", "running_switch"])
+    @pytest.mark.parametrize("key", ["area_remind", "over_pressure"])
     def test_is_on_false(self, key):
         switch, _ = _make_switch(key, **{key: False})
         assert switch.is_on is False
@@ -93,8 +79,6 @@ class TestOcleanSwitchTurnOnOff:
         [
             ("area_remind", "async_set_area_remind"),
             ("over_pressure", "async_set_over_pressure"),
-            ("remind_switch", "async_set_remind_switch"),
-            ("running_switch", "async_set_running_switch"),
         ],
     )
     @pytest.mark.asyncio
@@ -108,8 +92,6 @@ class TestOcleanSwitchTurnOnOff:
         [
             ("area_remind", "async_set_area_remind"),
             ("over_pressure", "async_set_over_pressure"),
-            ("remind_switch", "async_set_remind_switch"),
-            ("running_switch", "async_set_running_switch"),
         ],
     )
     @pytest.mark.asyncio
@@ -126,7 +108,7 @@ class TestOcleanSwitchTurnOnOff:
 
 class TestOcleanSwitchAssumedState:
     def test_assumed_state_is_true(self):
-        switch, _ = _make_switch("remind_switch")
+        switch, _ = _make_switch("area_remind")
         assert switch._attr_assumed_state is True
 
 
@@ -163,3 +145,34 @@ def test_parallel_updates_serialises_ble_actions():
     from custom_components.oclean_ble import switch as platform_module
 
     assert platform_module.PARALLEL_UPDATES == 1
+
+
+# ---------------------------------------------------------------------------
+# async_setup_entry – removes the retired 0239/0240 switches from the registry
+# ---------------------------------------------------------------------------
+
+
+class TestRetiredSwitchCleanup:
+    @pytest.mark.asyncio
+    async def test_setup_removes_retired_switch_entities(self, monkeypatch):
+        from custom_components.oclean_ble import switch as switch_mod
+        from custom_components.oclean_ble.const import CONF_MAC_ADDRESS, DOMAIN
+
+        mac = "AA:BB:CC:DD:EE:FF"
+        registry = MagicMock()
+        registry.async_get_entity_id.side_effect = lambda platform, domain, uid: (
+            f"switch.{uid}" if uid in {f"{mac}_remind_switch", f"{mac}_running_switch"} else None
+        )
+        monkeypatch.setattr(switch_mod.er, "async_get", lambda hass: registry)
+        hass = MagicMock()
+        entry = MagicMock()
+        entry.entry_id = "e1"
+        entry.data = {CONF_MAC_ADDRESS: mac}
+        hass.data = {DOMAIN: {"e1": _make_coordinator()}}
+        added = []
+
+        await switch_mod.async_setup_entry(hass, entry, added.extend)
+
+        removed = {c.args[0] for c in registry.async_remove.call_args_list}
+        assert removed == {f"switch.{mac}_remind_switch", f"switch.{mac}_running_switch"}
+        assert {e.entity_description.key for e in added} == {"area_remind", "over_pressure"}
