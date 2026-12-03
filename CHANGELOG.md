@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+
+- **Oclean Air 1 family (`OCLEANA1`, `OCLEANA1a`–`OCLEANA1d`): sessions get a score (issue #162).** The brush stores no score in its session record; the official app computes it on the phone from the brushing time, the pressure distribution, the gesture value and the programme's intensity levels. The integration now uses the same formula. The app adds a random 0–3 points; the integration always adds 3, so its score is at most 3 points above the app's (example from the issue: app 77, integration 79).
+
 ## [v1.5.6] – 2026-12-02
 
 ### Changes

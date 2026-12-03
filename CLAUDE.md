@@ -201,6 +201,8 @@ Areas are parsed from record bytes 23-30 (the APK `gestureArray` field) by **all
   | `g/f` mode 0 | 0002 |
   | `g/g` | 0003, 000A |
 
+**Air 1 score is computed locally (issue #162).** The A1 record has no score. The app (OcleanDataService → `og.a` mode 0 for A1–A1D → `og/b.java` `c()`; cleaner jadx of 4.0.4 smali `kg/b.smali`) computes it from duration/validDuration, the 5 pressureRatio buckets, `gestureCode // 20`, an offset `k` from the programme's gear levels (`(gear-1)//4+1`, plan from GetAllResources, unknown pNum → plan 0) and `round(random()*3)`. `parser.a1_local_score` ports it with float32 rounding and always adds 3 (user decision: no randomness, take the higher value). Plans: `A1_PRESET_PLANS` in `const.py`. Golden case: issue #162 session → app 77, we 79. The X-family records carry the score at byte 33 and do not use this path.
+
 **Duration Rating (v1.5.2)** = today's total brushing time / 240 s (APK MineReportModel: a *daily* timeLongRatio), tracked by `_add_daily_brush_time` and persisted; it is not a per-session value.
 
 **Other record fields analysed from the APK (2026-06-16):**
