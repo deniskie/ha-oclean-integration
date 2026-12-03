@@ -4,6 +4,7 @@
 
 ### Fixes
 
+- **Preset brush schemes are written byte for byte like the official app (issue #172).** Each programme step starts with a hint byte. For every preset except Standard Clean the app sends 32 there, because the presets' `toastType` in Oclean's programme data is 1. The integration derived the byte from the step's intensity instead (for example `0x14` for Clean 8). Presets now send 32. Standard Clean and custom programmes keep the previous encoding, as in the app.
 - **Oclean Air 1 family (`OCLEANA1`, `OCLEANA1a`–`OCLEANA1d`): sessions get a score (issue #162).** The brush stores no score in its session record; the official app computes it on the phone from the brushing time, the pressure distribution, the gesture value and the programme's intensity levels. The integration now uses the same formula. The app adds a random 0–3 points; the integration always adds 3, so its score is at most 3 points above the app's (example from the issue: app 77, integration 79).
 
 ## [v1.5.6] – 2026-12-02
