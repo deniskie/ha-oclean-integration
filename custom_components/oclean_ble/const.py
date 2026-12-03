@@ -388,6 +388,35 @@ OCLEANY5_SCHEMES: dict[int, tuple[str, list[tuple[int, int]]]] = {
     104: ("Gum Care Cleaning", [(8, 30), (8, 30), (8, 30), (8, 30), (8, 30), (37, 20), (37, 30)]),
 }
 
+# Oclean Air 1 family presets: pnum -> (programme length in s, step gears).
+# Source: GetAllResources (tools/scheme_raw_all_resources.json), deviceType OCLEANA1;
+# OCLEANA1a-A1d offer a subset with identical entries.  Used only for the
+# app's local score (parser.a1_local_score), which needs the gear levels.
+A1_PRESET_PLANS: dict[int, tuple[int, tuple[int, ...]]] = {
+    0: (120, (2, 2, 2, 2)),
+    21: (150, (9, 1, 1, 1, 1)),
+    25: (180, (2, 2, 2, 3, 2, 9)),
+    28: (150, (7, 3, 3, 7, 4)),
+    30: (180, (2, 3, 10, 2, 2, 2)),
+    31: (80, (4, 4, 4)),
+    32: (150, (6, 3, 2, 2, 6)),
+    34: (120, (3, 3, 3, 3)),
+    36: (150, (1, 1, 1, 1, 1)),
+    37: (180, (9, 1, 1, 1, 9, 1)),
+    38: (150, (8, 8, 4, 4, 4)),
+    39: (180, (9, 1, 9, 5, 5, 1)),
+    40: (180, (2, 10, 6, 10, 6, 2)),
+    41: (180, (7, 3, 3, 7, 11, 11)),
+    42: (80, (2, 2, 3)),
+    43: (120, (1, 1, 1, 1)),
+    44: (120, (5, 5, 1, 1)),
+    45: (120, (9,)),
+    46: (120, (6, 2, 6, 2)),
+    47: (150, (7, 3, 7, 7, 3)),
+    48: (80, (2, 7, 7, 2)),
+    49: (80, (2, 2, 1, 1)),
+}
+
 # Per-model scheme dict overrides.  Models not listed fall back to OCLEANY3M_SCHEMES
 # (which covers all other TYPE1 devices: OCLEANY3M*, OCLEANY3P*, OCLEANY3D*, OCLEANX20, …).
 SCHEMES_BY_MODEL: dict[str, dict[int, tuple[str, list[tuple[int, int]]]]] = {

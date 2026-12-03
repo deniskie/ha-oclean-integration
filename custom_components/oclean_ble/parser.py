@@ -6,11 +6,13 @@ import calendar
 import datetime
 import json
 import logging
+import struct
 import time
 from collections.abc import Callable
 from typing import Any
 
 from .const import (
+    A1_PRESET_PLANS,
     AREA_COVERAGE_NORM_THRESHOLD,
     COVERAGE_PRESSURE_THRESHOLD,
     DATA_AREA_REMIND,
@@ -752,6 +754,103 @@ def parse_t1_c3385w0_record(
         return {}
 
 
+# The app adds round(random() * 3) to the local score; we always take the maximum.
+_A1_SCORE_RANDOM_MAX = 3
+
+
+def _f32(value: float) -> float:
+    """Round to IEEE single precision, as the app's float arithmetic does."""
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
+def _a1_level_offset(levels: str, p0: int) -> int:
+    """Offset ``k`` from og/b.java c(): plan gear levels vs. light-pressure share p0."""
+    has1, has2, has3 = "1" in levels, "2" in levels, "3" in levels
+    k = 0
+    if has1 and has2 and has3:
+        if p0 > 21:
+            k = 21
+        elif 11 <= p0 < 21:
+            k = 10
+        elif 7 <= p0 < 10:
+            k = 6
+    elif has1 and has2:
+        if 7 <= p0 < 21:
+            k = 6
+        elif p0 > 21:
+            k = 21
+    elif has1 and has3:
+        if 7 <= p0 < 10:
+            k = 6
+        elif p0 > 10:
+            k = 10
+    elif has2 and has3:
+        if 11 <= p0 < 21:
+            k = 10
+        elif p0 > 21:
+            k = 21
+    elif has1:
+        k = 6 if p0 > 6 else 0
+    elif has2:
+        k = 21 if p0 > 21 else 0
+    elif has3 and p0 > 10:
+        k = 10
+    return k
+
+
+def a1_local_score(
+    pnum: int, duration_s: int, valid_s: int, pressure_ratio: list[int], gesture_code: int
+) -> int | None:
+    """Session score the official app computes locally for the Air 1 family (issue #162).
+
+    The A1 record carries no score. The app (APK 4.0.8 og/b.java ``c()``,
+    called from og/a mode 0 for OCLEANA1-A1D; same code in 4.0.4 smali
+    kg/b.smali) derives it from the duration share, the pressure buckets,
+    the gestureCode and the gear levels of the programme. It adds
+    ``round(random() * 3)``; we add the maximum 3, so the value is at most
+    3 points above the app's. Returns None for a zero duration.
+    """
+    if duration_s <= 0:
+        return None
+    plan = A1_PRESET_PLANS.get(pnum) if pnum < 230 else None
+    if pnum < 230:
+        # app: h() falls back to plan 0 when the pNum has no plan
+        times, gears = plan or A1_PRESET_PLANS[0]
+        time_long = times if duration_s > 300 and duration_s != times else duration_s
+        valid = min(valid_s, time_long)
+        f_min = _f32(valid / time_long)
+    else:
+        # custom programme: the app uses its own plan length; the record's duration stands in
+        gears = ()
+        valid = min(valid_s, duration_s)
+        f_min = _f32(min(valid, 120) / 120)
+    if valid <= 5:
+        return 1
+
+    total = sum(pressure_ratio[:5])
+    if total == 0:
+        score = int(_f32(_f32(f_min * 100) * _f32(0.95)))
+        return min(score, 100)
+    p0, p1, _p2, p3, p4 = (v * 100 // total for v in pressure_ratio[:5])
+    if p0 >= 85:
+        return 1
+
+    levels = "".join(dict.fromkeys(str((g - 1) // 4 + 1) for g in gears))
+    k = _a1_level_offset(levels, p0)
+    c015, c01, c02 = _f32(0.15), _f32(0.1), _f32(0.2)
+    if k == 0:
+        f3 = _f32(f_min * _f32(0.95))
+        inner = _f32(_f32(100 - _f32(p1 * c015)) - _f32(p3 * c015))
+        base = int(_f32(inner - _f32(_f32(p4 * c02) * f3)))
+    else:
+        inner = _f32(100 - _f32(p1 * c015))
+        inner = _f32(inner - _f32(p3 * c01))
+        inner = _f32(inner - _f32(p4 * c015))
+        inner = _f32(inner - (p0 - k))
+        base = int(inner * (f_min * 0.95))
+    return min(base + gesture_code // 20 + _A1_SCORE_RANDOM_MAX, 100)
+
+
 def parse_a1_record(
     record: bytes,
     coverage_norm_threshold: int = AREA_COVERAGE_NORM_THRESHOLD,
@@ -775,7 +874,8 @@ def parse_a1_record(
       byte  18:    gestureCode (whole byte)
       bytes 19-29: gestureArray (11 values; the app appends a 0 -> 12 zones)
       bytes 30-32: powerArray (12 x 2 bit)
-      bytes 33-41: not read by the app – there is **no score**
+      bytes 33-41: not read by the app – there is **no score**; the app
+                   computes one locally, see ``a1_local_score``
 
     No areas or coverage are derived, as in the app: the profile of A1-A1D
     has ``dentalCast = 0`` and ``hasPoint = false`` (fc/a.java), so the app
@@ -813,8 +913,11 @@ def parse_a1_record(
     result[DATA_LAST_BRUSH_POWER_ARRAY] = (
         _extract_nibbles(record[30]) + _extract_nibbles(record[31]) + _extract_nibbles(record[32])
     )
+    score = a1_local_score(record[6], scheduled_s, (record[9] << 8) | record[10], pressure_ratio, record[18])
+    if score is not None:
+        result[DATA_LAST_BRUSH_SCORE] = score
     _LOGGER.debug(
-        "Oclean A1 record parsed: ts=%d pNum=%d duration=%s scheduled=%d tz=%d gestureCode=%d "
+        "Oclean A1 record parsed: ts=%d pNum=%d duration=%s scheduled=%d tz=%d gestureCode=%d score=%s "
         "gestureArray=%s powerArray=%s pressureRatio=%s (raw: %s)",
         timestamp_s,
         result[DATA_LAST_BRUSH_PNUM],
@@ -822,6 +925,7 @@ def parse_a1_record(
         scheduled_s,
         record[17],
         record[18],
+        score,
         result[DATA_LAST_BRUSH_GESTURE_ARRAY],
         result[DATA_LAST_BRUSH_POWER_ARRAY],
         pressure_ratio,
