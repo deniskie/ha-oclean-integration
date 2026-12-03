@@ -258,9 +258,22 @@ async def _try_subscribe_no_cccd(
             char._descriptors.pop(injected_handle, None)
 
 
-# Gear-byte encoding table used by m28p() for TYPE1 SetBrushScheme (0206).
-# Gears 1-12 map to specific encoded values; all others (13-41) encode as 0x00.
+# First byte of each SetBrushScheme (0206) step, APK 4.0.8 q.x() (schemeType != 0).
+# With hintType 1 the app writes 32 into every step; any other hintType uses the
+# gear table below (gears 1-12 map to specific values, 13-41 encode as 0x00).
 _GEAR_ENCODE: dict[int, int] = {1: 5, 2: 6, 3: 7, 4: 8, 5: 17, 6: 18, 7: 19, 8: 20, 9: 21, 10: 22, 11: 23, 12: 24}
+SCHEME_HINT_PRESET = 1
+SCHEME_HINT_GEAR_TABLE = 2
+_PRESET_STEP_HINT_BYTE = 32
+
+
+def preset_hint_type(pnum: int) -> int:
+    """hintType the app uses for a preset: the cloud plan's ``toastType``.
+
+    GetAllResources: toastType is 1 for every preset of every TYPE1 / Z1 model
+    except pnum 0 (Standard Clean), which has toastType 2 (issue #172).
+    """
+    return SCHEME_HINT_GEAR_TABLE if pnum == 0 else SCHEME_HINT_PRESET
 
 
 def _sender_uuid(sender: Any) -> str | None:
@@ -277,10 +290,13 @@ def _sender_uuid(sender: Any) -> str | None:
     return str(uuid).lower() if isinstance(uuid, str) else None
 
 
-def _build_scheme_packets(pnum: int, steps: list[tuple[int, int]]) -> list[bytes]:
-    """Build TYPE1 SetBrushScheme BLE packet(s) following APK AbstractC0002b.m28p() logic.
+def _build_scheme_packets(
+    pnum: int, steps: list[tuple[int, int]], hint_type: int = SCHEME_HINT_GEAR_TABLE
+) -> list[bytes]:
+    """Build TYPE1 SetBrushScheme BLE packet(s) following APK 4.0.8 q.x() (schemeType 1).
 
-    Single packet: [0x02, 0x06, pnum, stepCount, (enc_gear, gear, dur)*N, 0x00, 0x05]
+    Single packet: [0x02, 0x06, pnum, stepCount, (hint, gear, dur)*N, 0x00, 0x05]
+    ``hint`` is 32 for ``hint_type == SCHEME_HINT_PRESET``, else the gear table.
 
     If the payload exceeds 20 bytes (conservative threshold for ATT_MTU=23), the
     APK splits it into two GATT writes:
@@ -289,7 +305,7 @@ def _build_scheme_packets(pnum: int, steps: list[tuple[int, int]]) -> list[bytes
     """
     payload = bytearray(CMD_SET_BRUSH_SCHEME) + bytearray([pnum & 0xFF, len(steps) & 0xFF])
     for gear, dur in steps:
-        payload.append(_GEAR_ENCODE.get(gear, 0))
+        payload.append(_PRESET_STEP_HINT_BYTE if hint_type == SCHEME_HINT_PRESET else _GEAR_ENCODE.get(gear, 0))
         payload.append(gear & 0xFF)
         payload.append(dur & 0xFF)
     payload += bytes([0x00, 0x05])
@@ -905,7 +921,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         if scheme is None:
             raise ValueError(f"Unknown scheme pnum {pnum} for model {model_id}")
         name, steps = scheme
-        await self._async_write_scheme(pnum, name, steps)
+        await self._async_write_scheme(pnum, name, steps, preset_hint_type(pnum))
 
     async def async_set_custom_scheme(self, pnum: int, steps: list[tuple[int, int]]) -> None:
         """Send a user-defined brush scheme (arbitrary pnum + step list).
@@ -919,7 +935,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         validate_program_steps(steps)
         await self._async_write_scheme(pnum, f"custom-{pnum}", steps)
 
-    async def _async_write_scheme(self, pnum: int, name: str, steps: list[tuple[int, int]]) -> None:
+    async def _async_write_scheme(
+        self, pnum: int, name: str, steps: list[tuple[int, int]], hint_type: int = SCHEME_HINT_GEAR_TABLE
+    ) -> None:
         """Build the 0206 SetBrushScheme packet(s) for *steps* and write them.
 
         Follows APK AbstractC0002b.m28p(); payloads over 20 bytes are split into
@@ -931,7 +949,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         BleakError; a missing ACK (not observable on every setup) falls back
         to sending the next packet.
         """
-        packets = _build_scheme_packets(pnum, steps)
+        packets = _build_scheme_packets(pnum, steps, hint_type)
 
         async def _action(client: BleakClient) -> None:
             acks: dict[bytes, bytes] = {}

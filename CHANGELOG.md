@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+
+- **Preset brush schemes are written byte for byte like the official app (issue #172).** Each programme step starts with a hint byte. For every preset except Standard Clean the app sends 32 there, because the presets' `toastType` in Oclean's programme data is 1. The integration derived the byte from the step's intensity instead (for example `0x14` for Clean 8). Presets now send 32. Standard Clean and custom programmes keep the previous encoding, as in the app.
+
 ## [v1.5.6] – 2026-12-02
 
 ### Changes
