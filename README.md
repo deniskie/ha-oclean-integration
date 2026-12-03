@@ -26,7 +26,7 @@ Connects via Bluetooth every 5 minutes (configurable), reads your brushing sessi
 |--------|----------|--------|-------|
 | Oclean X | OCLEANY3M | ✅ Tested | Battery, score, time, duration and programme confirmed. |
 | Oclean X (HW variant) | OCLEANY3MH | ✅ Tested | Score, tooth zones, time, duration and programme confirmed (issue #19). |
-| Oclean Air 1 | OCLEANA1 | ✅ Tested | Battery only – this model does not report sessions over Bluetooth. |
+| Oclean Air 1 | OCLEANA1 | ✅ Tested | Battery, time, duration and programme; sessions read like the app since v1.5.5 (confirmed on the OCLEANA1a, issue #162). The app computes the score itself; the integration does the same (up to 3 points above the app). |
 | Oclean X Pro | OCLEANY3 | ✅ Tested | Score, tooth zones, time and duration confirmed over 17 sessions (issue #109). |
 | Oclean X Pro Elite | OCLEANY3P | ✅ Tested | Score, tooth zones, time, duration and programme confirmed (issues #49, #72). |
 | Oclean Z1 | OCLEANY5 | ✅ Tested | Score, tooth zones, coverage, pressure level, programme and settings confirmed (FW 1.0.0.10, issue #69). |
@@ -36,7 +36,7 @@ Connects via Bluetooth every 5 minutes (configurable), reads your brushing sessi
 | Oclean X Ultra | OCLEANV1a | ⚠️ Partial | Battery, time, duration and programme confirmed; score and zones pending (issue #81). |
 | Oclean X Ultra 20 | OCLEANV20 | ⚠️ Partial | Same family as the X Ultra; no device log yet (issue #134). |
 | Oclean SE | OCLEANY2 | ⚠️ Partial | Firmware below 1.0.0.4 is not supported (issue #141). |
-| Oclean Air 1 variants | OCLEANA1a–f | ⚠️ Partial | Same protocol as their family; untested on real hardware. |
+| Oclean Air 1 variants | OCLEANA1a–f | ⚠️ Partial | Same protocol as the Air 1; OCLEANA1a confirmed (issue #162), the others untested. |
 | Other Oclean models | – | ⚠️ Unknown | Polled with the standard X-series protocol automatically; a warning in the log asks you to report the model. Please [open an issue](#contributing--feedback). |
 
 **Legend:** ✅ **Tested** – confirmed on real hardware · ⚠️ **Partial / Unconfirmed** – implemented from the official app's code, needs more real-device testing.
