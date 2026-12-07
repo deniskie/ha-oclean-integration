@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### New
+
+- **Coverage diagram: two image entities show the last session's tooth zones as a picture (#197).** *Brush coverage arch* draws a tooth arch whose teeth have an outer and an inner half; *Brush coverage ring* draws the 8 zones as a ring with the seconds per zone, a mark at the 9 s threshold, the number of covered zones and the duration. Both use the mirror view (your left side on the left) and the same rule as the Coverage sensor, so picture and percentage always agree: green = brushed long enough, amber = brushed but too briefly, grey = not brushed. The pictures are SVGs drawn by the integration itself, need no extra files and follow light or dark mode. Thanks to @PPP01 for the session data and findings in #88, which this replaces.
+
 ## [v1.5.7] – 2026-12-03
 
 ### Fixes

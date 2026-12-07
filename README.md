@@ -118,6 +118,24 @@ Entity IDs follow `<platform>.<device_name>_<suffix>`; `<device_name>` is the na
 | Sync Time | button | `_sync_time` | Sets the brush clock to HA's time (also done on every poll) | ✅ |
 | Update Now | button | `_update_now` | Polls the brush immediately (same as the `oclean_ble.poll` action) | ✅ |
 
+### Coverage diagram
+
+Two image entities draw the last session's zones as a picture. Put either one on a dashboard with a **Picture entity** card. Both use the mirror view (your left side on the left, upper jaw on top) and the same colours as the [Coverage](#coverage) sensor: green = brushed long enough, amber = brushed too briefly, grey = not brushed.
+
+| Name | Suffix | What it shows | Status |
+|------|--------|---------------|--------|
+| Brush coverage arch | `_brush_coverage_arch` | Tooth arch; each tooth's outer and inner half show the outer and inner zone | ✅ |
+| Brush coverage ring | `_brush_coverage_ring` | Ring of the 8 zones with the seconds per zone, a 9 s mark, covered zones and duration | ✅ |
+
+```yaml
+type: picture-entity
+entity: image.oclean_brush_coverage_arch
+show_name: false
+show_state: false
+```
+
+The pictures follow the light or dark mode of your browser or device, not the Home Assistant theme. They need per-zone data, so they stay unavailable on brushes without tooth zones (e.g. the Air 1 family).
+
 ### Diagnostics
 
 | Name | Suffix | What it shows | Status |
