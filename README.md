@@ -120,6 +120,8 @@ Entity IDs follow `<platform>.<device_name>_<suffix>`; `<device_name>` is the na
 
 ### Coverage diagram
 
+<p align="center"><img src="docs/images/coverage-diagram.svg" alt="Coverage diagram: tooth arch and zone ring for a session with both left outer zones brushed too briefly" width="680"></p>
+
 Two image entities draw the last session's zones as a picture. Put either one on a dashboard with a **Picture entity** card. Both use the mirror view (your left side on the left, upper jaw on top) and the same colours as the [Coverage](#coverage) sensor: green = brushed long enough, amber = brushed too briefly, grey = not brushed.
 
 | Name | Suffix | What it shows | Status |
