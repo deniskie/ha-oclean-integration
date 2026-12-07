@@ -103,11 +103,8 @@ CONF_POLL_INTERVAL = "poll_interval"
 CONF_DEVICE_NAME = "device_name"
 CONF_POLL_WINDOWS = "poll_windows"  # str: "HH:MM-HH:MM[, HH:MM-HH:MM, ...]", "" = disabled
 CONF_POST_BRUSH_COOLDOWN = "post_brush_cooldown"  # int hours, 0 = disabled
-CONF_DIAGRAM_STYLE = "diagram_style"  # str: coverage image style, one of DIAGRAM_STYLES
-DIAGRAM_STYLE_ARCH = "arch"  # tooth arch (default)
-DIAGRAM_STYLE_RING = "ring"  # zone ring with seconds per zone
-DIAGRAM_STYLES = (DIAGRAM_STYLE_ARCH, DIAGRAM_STYLE_RING)
-DEFAULT_DIAGRAM_STYLE = DIAGRAM_STYLE_ARCH
+DIAGRAM_STYLE_ARCH = "arch"  # coverage image: tooth arch
+DIAGRAM_STYLE_RING = "ring"  # coverage image: zone ring with seconds per zone
 
 # Options-flow fields for the multi-step window setup (not persisted; combined into CONF_POLL_WINDOWS).
 CONF_WINDOW_COUNT = "window_count"  # int 0-3: how many poll windows the user wants

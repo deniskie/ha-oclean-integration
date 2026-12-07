@@ -181,24 +181,6 @@ def _install_ha_stubs() -> None:
         def __call__(self, value):
             return value
 
-    class SelectSelectorMode:
-        DROPDOWN = "dropdown"
-        LIST = "list"
-
-    class SelectSelectorConfig:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-
-    class SelectSelector:
-        def __init__(self, config=None):
-            self.config = config
-
-        def __call__(self, value):
-            return value
-
-    sel.SelectSelectorMode = SelectSelectorMode
-    sel.SelectSelectorConfig = SelectSelectorConfig
-    sel.SelectSelector = SelectSelector
     sel.TextSelectorConfig = TextSelectorConfig
     sel.TextSelector = TextSelector
     sel.TimeSelector = TimeSelector

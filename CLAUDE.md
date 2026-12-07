@@ -74,7 +74,7 @@ BLE Device
 | `models.py` | `OcleanDeviceData` dataclass – typed snapshot returned by the coordinator. Field names match `DATA_*` string constants from `const.py` so sensors look up values via `getattr`. |
 | `const.py` | All GATT UUIDs, BLE command bytes, response type markers, `DATA_*` / `SENSOR_*` key constants, `SCHEME_NAMES` lookup, `TOOTH_AREA_NAMES` tuple |
 | `diagram.py` | Pure SVG renderers for the coverage image: `arch` (tooth arch, default) and `ring` (zone ring with seconds). Mirror view: user's left on the left, upper jaw on top. Colours from `DATA_LAST_BRUSH_ZONE_LEVELS` (same rule as the coverage sensor) |
-| `image.py` | `OcleanCoverageImage` – `ImageEntity` serving the SVG; style from options `diagram_style` |
+| `image.py` | `OcleanCoverageImage` – two `ImageEntity`s serving the SVG, one per style (arch keeps unique id `brush_coverage_diagram`, ring is `brush_coverage_ring`) |
 | `entity.py` | `OcleanEntity` base class – shared `unique_id`, `device_info`, and `available` logic |
 | `sensor.py` | All sensor entities; `OcleanSensor` (generic), `OcleanBrushAreasSensor` (zone dict as attributes), `OcleanSchemeSensor` (pNum + name attribute) |
 | `config_flow.py` | Config + options flow; auto-discovery via Bluetooth, manual MAC entry fallback |

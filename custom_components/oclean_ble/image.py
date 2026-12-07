@@ -1,8 +1,8 @@
 """Brush coverage image entity for the Oclean BLE integration.
 
-Renders an SVG diagram of the last session's zone coverage. The style (tooth
-arch or zone ring) is chosen in the options flow (``CONF_DIAGRAM_STYLE``). The
-zone colours come from ``DATA_LAST_BRUSH_ZONE_LEVELS``, which the parser fills
+Two image entities render the last session's zone coverage as SVG: a tooth
+arch and a zone ring with seconds per zone. Both are always created; the user
+picks the one they want for their dashboard. The zone colours come from ``DATA_LAST_BRUSH_ZONE_LEVELS``, which the parser fills
 with the same rule as the coverage sensor. See ``diagram.py`` for the drawing.
 """
 
@@ -17,14 +17,13 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
     CONF_DEVICE_NAME,
-    CONF_DIAGRAM_STYLE,
     CONF_MAC_ADDRESS,
     DATA_LAST_BRUSH_AREAS,
     DATA_LAST_BRUSH_DURATION,
     DATA_LAST_BRUSH_TIME,
     DATA_LAST_BRUSH_ZONE_LEVELS,
-    DEFAULT_DIAGRAM_STYLE,
-    DIAGRAM_STYLES,
+    DIAGRAM_STYLE_ARCH,
+    DIAGRAM_STYLE_RING,
     DOMAIN,
 )
 from .coordinator import OcleanCoordinator
@@ -37,28 +36,24 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up the Oclean brush coverage image."""
+    """Set up the Oclean brush coverage images (tooth arch and zone ring)."""
     coordinator: OcleanCoordinator = hass.data[DOMAIN][entry.entry_id]
-    style = entry.options.get(CONF_DIAGRAM_STYLE, DEFAULT_DIAGRAM_STYLE)
-    if style not in DIAGRAM_STYLES:
-        style = DEFAULT_DIAGRAM_STYLE
-    async_add_entities(
-        [
-            OcleanCoverageImage(
-                hass,
-                coordinator,
-                entry.data[CONF_MAC_ADDRESS],
-                entry.data.get(CONF_DEVICE_NAME, "Oclean"),
-                style,
-            )
-        ]
-    )
+    mac = entry.data[CONF_MAC_ADDRESS]
+    device_name = entry.data.get(CONF_DEVICE_NAME, "Oclean")
+    async_add_entities(OcleanCoverageImage(hass, coordinator, mac, device_name, style) for style in _STYLE_KEYS)
+
+
+# Style → unique-id suffix / translation key. The arch keeps the first key
+# ("brush_coverage_diagram") so its entity id survives the switch to two entities.
+_STYLE_KEYS: dict[str, str] = {
+    DIAGRAM_STYLE_ARCH: "brush_coverage_diagram",
+    DIAGRAM_STYLE_RING: "brush_coverage_ring",
+}
 
 
 class OcleanCoverageImage(OcleanEntity, ImageEntity):
     """SVG diagram of the zones brushed in the last session."""
 
-    _attr_translation_key = "brush_coverage_diagram"
     _attr_content_type = "image/svg+xml"
 
     def __init__(
@@ -69,8 +64,10 @@ class OcleanCoverageImage(OcleanEntity, ImageEntity):
         device_name: str,
         style: str,
     ) -> None:
-        OcleanEntity.__init__(self, coordinator, mac, device_name, "brush_coverage_diagram")
+        key = _STYLE_KEYS[style]
+        OcleanEntity.__init__(self, coordinator, mac, device_name, key)
         ImageEntity.__init__(self, hass)
+        self._attr_translation_key = key
         self._style = style
         self._attr_image_last_updated = self._session_datetime()
 

@@ -206,6 +206,28 @@ class TestImageEntity:
             DATA_LAST_BRUSH_ZONE_LEVELS: _levels(RUSHED_SESSION, 220),
         }
 
+    def test_ring_entity_has_own_unique_id(self):
+        ent = _entity(self._data(), DIAGRAM_STYLE_RING)
+        assert ent._attr_unique_id == "AA:BB:CC:DD:EE:FF_brush_coverage_ring"
+        assert ent._attr_translation_key == "brush_coverage_ring"
+
+    def test_setup_creates_both_styles(self):
+        from custom_components.oclean_ble import image as image_mod
+
+        hass = MagicMock()
+        entry = MagicMock()
+        entry.entry_id = "e1"
+        entry.data = {"mac_address": "AA:BB:CC:DD:EE:FF"}
+        coordinator = MagicMock()
+        coordinator.data = None
+        hass.data = {"oclean_ble": {"e1": coordinator}}
+        added = []
+        asyncio.run(image_mod.async_setup_entry(hass, entry, added.extend))
+        assert sorted(e._attr_unique_id for e in added) == [
+            "AA:BB:CC:DD:EE:FF_brush_coverage_diagram",
+            "AA:BB:CC:DD:EE:FF_brush_coverage_ring",
+        ]
+
     def test_svg_content_type_and_unique_id(self):
         ent = _entity(self._data())
         assert ent.content_type == "image/svg+xml"
