@@ -56,7 +56,7 @@ def _install_ha_stubs() -> None:
     # ---- homeassistant.const ----
     const = _stub("homeassistant.const")
     const.__version__ = "2025.1.0"
-    const.Platform = Enum("Platform", ["SENSOR", "BINARY_SENSOR", "BUTTON", "NUMBER", "SELECT", "SWITCH"])
+    const.Platform = Enum("Platform", ["SENSOR", "BINARY_SENSOR", "BUTTON", "IMAGE", "NUMBER", "SELECT", "SWITCH"])
     const.PERCENTAGE = "%"
     const.SIGNAL_STRENGTH_DECIBELS_MILLIWATT = "dBm"
 
@@ -181,6 +181,24 @@ def _install_ha_stubs() -> None:
         def __call__(self, value):
             return value
 
+    class SelectSelectorMode:
+        DROPDOWN = "dropdown"
+        LIST = "list"
+
+    class SelectSelectorConfig:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    class SelectSelector:
+        def __init__(self, config=None):
+            self.config = config
+
+        def __call__(self, value):
+            return value
+
+    sel.SelectSelectorMode = SelectSelectorMode
+    sel.SelectSelectorConfig = SelectSelectorConfig
+    sel.SelectSelector = SelectSelector
     sel.TextSelectorConfig = TextSelectorConfig
     sel.TextSelector = TextSelector
     sel.TimeSelector = TimeSelector
@@ -394,6 +412,26 @@ def _install_ha_stubs() -> None:
 
     btn.ButtonEntityDescription = ButtonEntityDescription
     btn.ButtonEntity = ButtonEntity
+
+    # ---- homeassistant.components.image ----
+    img = _stub("homeassistant.components.image")
+
+    class ImageEntity:
+        _attr_content_type = "image/jpeg"
+        _attr_image_last_updated = None
+
+        def __init__(self, hass, verify_ssl=False):
+            self.hass = hass
+
+        @property
+        def content_type(self):
+            return self._attr_content_type
+
+        @property
+        def image_last_updated(self):
+            return self._attr_image_last_updated
+
+    img.ImageEntity = ImageEntity
 
     # ---- homeassistant.components.number ----
     num = _stub("homeassistant.components.number")

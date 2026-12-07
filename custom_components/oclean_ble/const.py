@@ -103,6 +103,11 @@ CONF_POLL_INTERVAL = "poll_interval"
 CONF_DEVICE_NAME = "device_name"
 CONF_POLL_WINDOWS = "poll_windows"  # str: "HH:MM-HH:MM[, HH:MM-HH:MM, ...]", "" = disabled
 CONF_POST_BRUSH_COOLDOWN = "post_brush_cooldown"  # int hours, 0 = disabled
+CONF_DIAGRAM_STYLE = "diagram_style"  # str: coverage image style, one of DIAGRAM_STYLES
+DIAGRAM_STYLE_ARCH = "arch"  # tooth arch (default)
+DIAGRAM_STYLE_RING = "ring"  # zone ring with seconds per zone
+DIAGRAM_STYLES = (DIAGRAM_STYLE_ARCH, DIAGRAM_STYLE_RING)
+DEFAULT_DIAGRAM_STYLE = DIAGRAM_STYLE_ARCH
 
 # Options-flow fields for the multi-step window setup (not persisted; combined into CONF_POLL_WINDOWS).
 CONF_WINDOW_COUNT = "window_count"  # int 0-3: how many poll windows the user wants
@@ -201,6 +206,11 @@ DATA_HW_REVISION = "hw_revision"  # Hardware Revision from BLE DIS (e.g. "Rev.D"
 DATA_SW_VERSION = "sw_version"  # Software Revision from BLE DIS (e.g. "1.0.0.20")
 DATA_LAST_BRUSH_AREAS = "last_brush_areas"  # dict: zone_name → pressure (0-255)
 DATA_LAST_BRUSH_COVERAGE = "last_brush_coverage"  # int 0-100: percentage of zones adequately cleaned
+# dict: zone_name → ZONE_LEVEL_* (same rule as DATA_LAST_BRUSH_COVERAGE; drives the coverage diagram)
+DATA_LAST_BRUSH_ZONE_LEVELS = "last_brush_zone_levels"
+ZONE_LEVEL_NONE = 0  # zone not brushed (value 0)
+ZONE_LEVEL_SHORT = 1  # brushed, but below the coverage threshold
+ZONE_LEVEL_COVERED = 2  # counts towards DATA_LAST_BRUSH_COVERAGE
 DATA_LAST_BRUSH_PNUM = "last_brush_pnum"  # int (brush-scheme ID; see SCHEME_NAMES below)
 DATA_LAST_BRUSH_GESTURE_CODE = "last_brush_gesture_code"  # int 0-255 (APK: byte 14)
 DATA_LAST_BRUSH_PRESSURE_RATIO = "last_brush_pressure_ratio"  # list[int] len=5 (bytes 11-15)

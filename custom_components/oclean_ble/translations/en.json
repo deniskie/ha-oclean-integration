@@ -164,6 +164,11 @@
       "zone_lower_right_in": {
         "name": "Zone Lower Right In"
       }
+    },
+    "image": {
+      "brush_coverage_diagram": {
+        "name": "Brush coverage diagram"
+      }
     }
   },
   "options": {
@@ -173,12 +178,14 @@
         "data": {
           "poll_interval": "Poll interval (seconds)",
           "post_brush_cooldown": "Post-brush cooldown (hours)",
-          "window_count": "Number of brushing time windows"
+          "window_count": "Number of brushing time windows",
+          "diagram_style": "Coverage diagram style"
         },
         "data_description": {
           "poll_interval": "How often to poll the toothbrush over Bluetooth. Minimum 60 s. Set to 0 to disable automatic polling (manual only).",
           "post_brush_cooldown": "Pause polling for this many hours after a new brushing session is detected. Set to 0 to disable.",
-          "window_count": "Restrict polling to specific time windows (e.g. morning and evening brushing). Set to 0 to always poll."
+          "window_count": "Restrict polling to specific time windows (e.g. morning and evening brushing). Set to 0 to always poll.",
+          "diagram_style": "Drawing used by the brush coverage image entity."
         }
       },
       "window_1": {
@@ -209,6 +216,14 @@
     "error": {
       "window_incomplete": "Both start and end time must be set.",
       "invalid_poll_interval": "Poll interval must be 0 (manual) or at least 60 seconds."
+    }
+  },
+  "selector": {
+    "diagram_style": {
+      "options": {
+        "arch": "Tooth arch",
+        "ring": "Zone ring (seconds per zone)"
+      }
     }
   }
 }

@@ -15,6 +15,7 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_DEVICE_NAME,
+    CONF_DIAGRAM_STYLE,
     CONF_MAC_ADDRESS,
     CONF_POLL_INTERVAL,
     CONF_POLL_WINDOWS,
@@ -22,8 +23,10 @@ from .const import (
     CONF_WINDOW_COUNT,
     CONF_WINDOW_END,
     CONF_WINDOW_START,
+    DEFAULT_DIAGRAM_STYLE,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_POST_BRUSH_COOLDOWN,
+    DIAGRAM_STYLES,
     DOMAIN,
     MIN_POLL_INTERVAL,
     OCLEAN_SERVICE_UUID,
@@ -268,6 +271,7 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
         self._existing_windows: list[tuple[str, str]] = []
         # Windows collected step-by-step as the user fills them in.
         self._collected_windows: list[tuple[str, str]] = []
+        self._diagram_style: str = DEFAULT_DIAGRAM_STYLE
 
     # ------------------------------------------------------------------
     # Step 1 – global settings + window count
@@ -282,6 +286,8 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
             else:
                 self._cooldown = int(user_input.get(CONF_POST_BRUSH_COOLDOWN, DEFAULT_POST_BRUSH_COOLDOWN))
                 self._window_count = int(user_input.get(CONF_WINDOW_COUNT, 0))
+                style = user_input.get(CONF_DIAGRAM_STYLE, DEFAULT_DIAGRAM_STYLE)
+                self._diagram_style = style if style in DIAGRAM_STYLES else DEFAULT_DIAGRAM_STYLE
                 self._collected_windows = []
                 if self._window_count > 0:
                     return await self.async_step_window_1()
@@ -290,6 +296,7 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
                     data={
                         CONF_POLL_INTERVAL: self._poll_interval,
                         CONF_POST_BRUSH_COOLDOWN: self._cooldown,
+                        CONF_DIAGRAM_STYLE: self._diagram_style,
                         CONF_POLL_WINDOWS: "",
                     },
                 )
@@ -301,6 +308,9 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
         current_cooldown = int(self.config_entry.options.get(CONF_POST_BRUSH_COOLDOWN, DEFAULT_POST_BRUSH_COOLDOWN))
         self._existing_windows = _parse_windows_list(self.config_entry.options.get(CONF_POLL_WINDOWS, ""))
         current_count = len(self._existing_windows)
+        current_style = self.config_entry.options.get(CONF_DIAGRAM_STYLE, DEFAULT_DIAGRAM_STYLE)
+        if current_style not in DIAGRAM_STYLES:
+            current_style = DEFAULT_DIAGRAM_STYLE
 
         return self.async_show_form(
             step_id="init",
@@ -327,6 +337,13 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
                     ),
                     vol.Optional(CONF_WINDOW_COUNT, default=current_count): selector.NumberSelector(
                         selector.NumberSelectorConfig(min=0, max=3, step=1, mode=selector.NumberSelectorMode.BOX)
+                    ),
+                    vol.Optional(CONF_DIAGRAM_STYLE, default=current_style): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=list(DIAGRAM_STYLES),
+                            translation_key=CONF_DIAGRAM_STYLE,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
                     ),
                 }
             ),
@@ -365,6 +382,7 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
                     data={
                         CONF_POLL_INTERVAL: self._poll_interval,
                         CONF_POST_BRUSH_COOLDOWN: self._cooldown,
+                        CONF_DIAGRAM_STYLE: self._diagram_style,
                         CONF_POLL_WINDOWS: _windows_list_to_str(self._collected_windows),
                     },
                 )

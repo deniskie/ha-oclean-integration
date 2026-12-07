@@ -34,6 +34,7 @@ from .const import (
     DATA_LAST_BRUSH_PRESSURE_RATIO,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
+    DATA_LAST_BRUSH_ZONE_LEVELS,
     DATA_OVER_PRESSURE,
     RESP_BRUSH_AREAS_T1,
     RESP_BRUSH_AREAS_Y3P,
@@ -50,6 +51,9 @@ from .const import (
     RESP_UNKNOWN_4B00,
     RESP_UNKNOWN_5400,
     TOOTH_AREA_NAMES,
+    ZONE_LEVEL_COVERED,
+    ZONE_LEVEL_NONE,
+    ZONE_LEVEL_SHORT,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -101,8 +105,8 @@ def _build_area_stats(
     area_pressures: bytes,
     coverage_threshold: int = COVERAGE_PRESSURE_THRESHOLD,
     share_threshold: float | None = None,
-) -> tuple[dict[str, int], int, int, int]:
-    """Build per-zone dict, cleaned-zone count, average value, and coverage %.
+) -> tuple[dict[str, int], int, int, int, dict[str, int]]:
+    """Build per-zone dict, cleaned-zone count, average value, coverage % and zone levels.
 
     Two coverage modes:
 
@@ -117,19 +121,30 @@ def _build_area_stats(
       i10 = getTimeLong).  See ``AREA_COVERAGE_NORM_THRESHOLD`` in const.py — the
       app's displayed % is a separate cloud field that cannot be reproduced offline.
 
+    The zone levels (``ZONE_LEVEL_*``) use the same rule as the coverage, so the
+    coverage diagram and the coverage sensor always agree: a zone is
+    ``ZONE_LEVEL_COVERED`` exactly when it counts towards ``coverage_pct``.
+
     Returns:
-        (area_dict, zones_cleaned, avg_value, coverage_pct)
+        (area_dict, zones_cleaned, avg_value, coverage_pct, zone_levels)
     """
     area_dict: dict[str, int] = {name: int(area_pressures[i]) for i, name in enumerate(TOOTH_AREA_NAMES)}
     zones_cleaned = sum(1 for v in area_pressures if v > 0)
     total = sum(area_pressures)
-    if share_threshold is not None:
-        zones_covered = sum(1 for v in area_pressures if total > 0 and v / total >= share_threshold)
-    else:
-        zones_covered = sum(1 for v in area_pressures if v > coverage_threshold)
+
+    def _covered(v: int) -> bool:
+        if share_threshold is not None:
+            return total > 0 and v / total >= share_threshold
+        return v > coverage_threshold
+
+    zone_levels: dict[str, int] = {
+        name: ZONE_LEVEL_COVERED if _covered(v) else (ZONE_LEVEL_SHORT if v > 0 else ZONE_LEVEL_NONE)
+        for name, v in zip(TOOTH_AREA_NAMES, area_pressures, strict=True)
+    }
+    zones_covered = sum(1 for lvl in zone_levels.values() if lvl == ZONE_LEVEL_COVERED)
     avg_value = round(total / len(area_pressures))
     coverage_pct = round(zones_covered / len(area_pressures) * 100)
-    return area_dict, zones_cleaned, avg_value, coverage_pct
+    return area_dict, zones_cleaned, avg_value, coverage_pct, zone_levels
 
 
 # pressureCode output codes keyed by the dominant pressure bucket, replicating the
@@ -214,16 +229,19 @@ def _apply_m18f_metrics(
     if raw_area_seconds:
         share: float | None = None
         # a2/b.java: covered when raw >= threshold; _build_area_stats uses ">".
-        area_dict, _zones_cleaned, _avg, coverage_pct = _build_area_stats(
+        area_dict, _zones_cleaned, _avg, coverage_pct, zone_levels = _build_area_stats(
             area_bytes, coverage_threshold=coverage_norm_threshold - 1
         )
     else:
         share = coverage_norm_threshold / duration_s if duration_s > 0 else None
-        area_dict, _zones_cleaned, _avg, coverage_pct = _build_area_stats(area_bytes, share_threshold=share)
+        area_dict, _zones_cleaned, _avg, coverage_pct, zone_levels = _build_area_stats(
+            area_bytes, share_threshold=share
+        )
     if any(v > 0 for v in area_bytes):
         result[DATA_LAST_BRUSH_AREAS] = area_dict
         if share is not None or raw_area_seconds:
             result[DATA_LAST_BRUSH_COVERAGE] = coverage_pct
+            result[DATA_LAST_BRUSH_ZONE_LEVELS] = zone_levels
         _LOGGER.debug(
             "Oclean m18f areas (8 zones, time/zone): %s coverage=%s",
             area_dict,
@@ -1378,7 +1396,7 @@ def _parse_extended_running_data_record(data: bytes) -> dict[str, Any]:
         area_pressures = data[20:28]  # 8 tooth area pressure bytes
         score = int(data[28])
         timestamp_s = _build_utc_timestamp(device_dt, tz_offset_quarters)
-        area_dict, zones_cleaned, avg_pressure, coverage_pct = _build_area_stats(area_pressures)
+        area_dict, zones_cleaned, avg_pressure, coverage_pct, zone_levels = _build_area_stats(area_pressures)
 
         result: dict[str, Any] = {
             DATA_LAST_BRUSH_TIME: timestamp_s,
@@ -1387,6 +1405,7 @@ def _parse_extended_running_data_record(data: bytes) -> dict[str, Any]:
             DATA_LAST_BRUSH_PRESSURE: avg_pressure,
             DATA_LAST_BRUSH_AREAS: area_dict,
             DATA_LAST_BRUSH_COVERAGE: coverage_pct,
+            DATA_LAST_BRUSH_ZONE_LEVELS: zone_levels,
             DATA_LAST_BRUSH_PNUM: p_num,
         }
 
@@ -1664,12 +1683,13 @@ def _parse_brush_areas_t1_response(payload: bytes) -> dict[str, Any]:
         return {}
 
     area_pressures = payload[6:14]
-    area_dict, zones_cleaned, avg_pressure, coverage_pct = _build_area_stats(area_pressures)
+    area_dict, zones_cleaned, avg_pressure, coverage_pct, zone_levels = _build_area_stats(area_pressures)
 
     result: dict[str, Any] = {
         DATA_LAST_BRUSH_AREAS: area_dict,
         DATA_LAST_BRUSH_PRESSURE: avg_pressure,
         DATA_LAST_BRUSH_COVERAGE: coverage_pct,
+        DATA_LAST_BRUSH_ZONE_LEVELS: zone_levels,
     }
 
     _LOGGER.debug(
@@ -1800,12 +1820,13 @@ def _parse_brush_areas_y3p_response(payload: bytes) -> dict[str, Any]:
         return {}
 
     area_pressures = payload[6:14]
-    area_dict, zones_cleaned, avg_pressure, coverage_pct = _build_area_stats(area_pressures)
+    area_dict, zones_cleaned, avg_pressure, coverage_pct, zone_levels = _build_area_stats(area_pressures)
 
     result: dict[str, Any] = {
         DATA_LAST_BRUSH_AREAS: area_dict,
         DATA_LAST_BRUSH_PRESSURE: avg_pressure,
         DATA_LAST_BRUSH_COVERAGE: coverage_pct,
+        DATA_LAST_BRUSH_ZONE_LEVELS: zone_levels,
     }
 
     _LOGGER.debug(

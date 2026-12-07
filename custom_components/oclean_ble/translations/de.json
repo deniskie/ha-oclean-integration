@@ -164,6 +164,11 @@
       "zone_lower_right_in": {
         "name": "Zone Unten Rechts Innen"
       }
+    },
+    "image": {
+      "brush_coverage_diagram": {
+        "name": "Putzabdeckung Diagramm"
+      }
     }
   },
   "options": {
@@ -173,12 +178,14 @@
         "data": {
           "poll_interval": "Abfrageintervall (Sekunden)",
           "post_brush_cooldown": "Cooldown nach dem Putzen (Stunden)",
-          "window_count": "Anzahl der Zahnputz-Zeitfenster"
+          "window_count": "Anzahl der Zahnputz-Zeitfenster",
+          "diagram_style": "Stil des Abdeckungsdiagramms"
         },
         "data_description": {
           "poll_interval": "Wie oft die Zahnbürste per Bluetooth abgefragt werden soll. Minimum: 60 s. 0 = manuell (kein automatisches Polling).",
           "post_brush_cooldown": "Abfragen für diese Anzahl Stunden pausieren, nachdem eine neue Putzsitzung erkannt wurde. 0 = deaktiviert.",
-          "window_count": "Abfrage auf bestimmte Zeitfenster beschränken (z. B. morgens und abends beim Zähneputzen). 0 = immer abfragen."
+          "window_count": "Abfrage auf bestimmte Zeitfenster beschränken (z. B. morgens und abends beim Zähneputzen). 0 = immer abfragen.",
+          "diagram_style": "Darstellung der Bild-Entity für die Putzabdeckung."
         }
       },
       "window_1": {
@@ -209,6 +216,14 @@
     "error": {
       "window_incomplete": "Von- und Bis-Zeit müssen beide gesetzt sein.",
       "invalid_poll_interval": "Abfrageintervall muss 0 (manuell) oder mindestens 60 Sekunden sein."
+    }
+  },
+  "selector": {
+    "diagram_style": {
+      "options": {
+        "arch": "Zahnbogen",
+        "ring": "Zonen-Ring (Sekunden pro Zone)"
+      }
     }
   }
 }

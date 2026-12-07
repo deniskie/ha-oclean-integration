@@ -364,6 +364,11 @@
       "zone_lower_right_in": {
         "name": "Zona inferiore destra interna"
       }
+    },
+    "image": {
+      "brush_coverage_diagram": {
+        "name": "Diagramma di copertura dello spazzolamento"
+      }
     }
   },
   "options": {
@@ -373,12 +378,14 @@
         "data": {
           "poll_interval": "Intervallo di aggiornamento (secondi)",
           "post_brush_cooldown": "Pausa post-spazzolamento (ore)",
-          "window_count": "Numero di fasce orarie di spazzolamento"
+          "window_count": "Numero di fasce orarie di spazzolamento",
+          "diagram_style": "Stile del diagramma di copertura"
         },
         "data_description": {
           "poll_interval": "Frequenza con cui interrogare lo spazzolino via Bluetooth. Minimo 60 s. Imposta a 0 per disattivare l'aggiornamento automatico (solo manuale).",
           "post_brush_cooldown": "Sospende l'aggiornamento per questo numero di ore dopo che viene rilevata una nuova sessione di spazzolamento. Imposta a 0 per disattivare.",
-          "window_count": "Limita l'aggiornamento a specifiche fasce orarie (es. mattina e sera). Imposta a 0 per aggiornare sempre."
+          "window_count": "Limita l'aggiornamento a specifiche fasce orarie (es. mattina e sera). Imposta a 0 per aggiornare sempre.",
+          "diagram_style": "Disegno usato dall'entità immagine della copertura dello spazzolamento."
         }
       },
       "window_1": {
@@ -409,6 +416,14 @@
     "error": {
       "window_incomplete": "È necessario impostare sia l'ora di inizio che quella di fine.",
       "invalid_poll_interval": "L'intervallo di aggiornamento deve essere 0 (manuale) o almeno 60 secondi."
+    }
+  },
+  "selector": {
+    "diagram_style": {
+      "options": {
+        "arch": "Arcata dentale",
+        "ring": "Anello delle zone (secondi per zona)"
+      }
     }
   }
 }

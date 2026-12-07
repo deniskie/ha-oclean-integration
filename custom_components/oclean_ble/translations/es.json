@@ -161,6 +161,11 @@
       "zone_lower_right_in": {
         "name": "Zona Inferior Derecha Interior"
       }
+    },
+    "image": {
+      "brush_coverage_diagram": {
+        "name": "Diagrama de cobertura del cepillado"
+      }
     }
   },
   "options": {
@@ -170,12 +175,14 @@
         "data": {
           "poll_interval": "Intervalo de sondeo (segundos)",
           "post_brush_cooldown": "Tiempo de espera tras cepillado (horas)",
-          "window_count": "Número de ventanas horarias de cepillado"
+          "window_count": "Número de ventanas horarias de cepillado",
+          "diagram_style": "Estilo del diagrama de cobertura"
         },
         "data_description": {
           "poll_interval": "Con qué frecuencia sondear el cepillo por Bluetooth. Mínimo 60 s. 0 = manual (sin sondeo automático).",
           "post_brush_cooldown": "Detener el sondeo durante estas horas tras detectar un nuevo cepillado. 0 para desactivar.",
-          "window_count": "Restringir el sondeo a ventanas horarias concretas (ej. mañana y noche). 0 para sondear siempre."
+          "window_count": "Restringir el sondeo a ventanas horarias concretas (ej. mañana y noche). 0 para sondear siempre.",
+          "diagram_style": "Dibujo usado por la entidad de imagen de cobertura del cepillado."
         }
       },
       "window_1": {
@@ -206,6 +213,14 @@
     "error": {
       "window_incomplete": "Debes establecer tanto la hora de inicio como la de fin.",
       "invalid_poll_interval": "El intervalo de sondeo debe ser 0 (manual) o al menos 60 segundos."
+    }
+  },
+  "selector": {
+    "diagram_style": {
+      "options": {
+        "arch": "Arcada dental",
+        "ring": "Anillo de zonas (segundos por zona)"
+      }
     }
   }
 }
