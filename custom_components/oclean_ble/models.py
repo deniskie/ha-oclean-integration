@@ -25,6 +25,7 @@ class OcleanDeviceData:
     brush_head_days: int | None = None
     last_brush_areas: dict[str, int] | None = None
     last_brush_coverage: int | None = None
+    last_brush_zone_levels: dict[str, int] | None = None
     last_brush_pnum: int | None = None
     brush_mode: int | None = None
     model_id: str | None = None
@@ -65,6 +66,7 @@ class OcleanDeviceData:
             brush_head_days=data.get("brush_head_days"),
             last_brush_areas=data.get("last_brush_areas"),
             last_brush_coverage=data.get("last_brush_coverage"),
+            last_brush_zone_levels=data.get("last_brush_zone_levels"),
             last_brush_pnum=data.get("last_brush_pnum"),
             brush_mode=data.get("brush_mode"),
             model_id=data.get("model_id"),

@@ -161,6 +161,14 @@
       "zone_lower_right_in": {
         "name": "Zona Inferior Derecha Interior"
       }
+    },
+    "image": {
+      "brush_coverage_diagram": {
+        "name": "Arcada de cobertura del cepillado"
+      },
+      "brush_coverage_ring": {
+        "name": "Anillo de cobertura del cepillado"
+      }
     }
   },
   "options": {

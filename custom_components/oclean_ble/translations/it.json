@@ -364,6 +364,14 @@
       "zone_lower_right_in": {
         "name": "Zona inferiore destra interna"
       }
+    },
+    "image": {
+      "brush_coverage_diagram": {
+        "name": "Arcata di copertura dello spazzolamento"
+      },
+      "brush_coverage_ring": {
+        "name": "Anello di copertura dello spazzolamento"
+      }
     }
   },
   "options": {

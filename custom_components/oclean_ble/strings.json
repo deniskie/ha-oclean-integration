@@ -107,6 +107,14 @@
       "last_poll": {
         "name": "Last Poll"
       }
+    },
+    "image": {
+      "brush_coverage_diagram": {
+        "name": "Brush coverage arch"
+      },
+      "brush_coverage_ring": {
+        "name": "Brush coverage ring"
+      }
     }
   },
   "options": {

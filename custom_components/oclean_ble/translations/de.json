@@ -164,6 +164,14 @@
       "zone_lower_right_in": {
         "name": "Zone Unten Rechts Innen"
       }
+    },
+    "image": {
+      "brush_coverage_diagram": {
+        "name": "Putzabdeckung Zahnbogen"
+      },
+      "brush_coverage_ring": {
+        "name": "Putzabdeckung Ring"
+      }
     }
   },
   "options": {
