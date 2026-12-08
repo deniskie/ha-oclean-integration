@@ -1184,14 +1184,19 @@ def _parse_t1_ocleanx20_inline(payload: bytes) -> dict[str, Any]:
             DATA_LAST_BRUSH_TIME: timestamp_s,
             DATA_LAST_BRUSH_PNUM: int(payload[15]),
         }
-        duration = (payload[16] << 8) | payload[17]
-        if duration > 0:
-            result[DATA_LAST_BRUSH_DURATION] = duration
+        # Bytes 16-17 are record bytes 7-8: the SCHEDULED programme length (see
+        # _real_duration_s). The real-duration bytes 9-10 are cut off in this
+        # inline form, so no DATA_LAST_BRUSH_DURATION is reported. Observed on
+        # OCLEANV1a: a session saved 112 s after it started reported 200 s, the
+        # length of the selected programme.
+        scheduled_s = (payload[16] << 8) | payload[17]
+        if scheduled_s > 0:
+            result[DATA_LAST_BRUSH_DURATION_SCHEDULED] = scheduled_s
         _LOGGER.debug(
-            "Oclean 0307 extended-offset inline: ts=%d pNum=%d duration=%s s byte8=0x%02x (raw: %s)",
+            "Oclean 0307 extended-offset inline: ts=%d pNum=%d scheduled=%s s byte8=0x%02x (raw: %s)",
             timestamp_s,
             result[DATA_LAST_BRUSH_PNUM],
-            result.get(DATA_LAST_BRUSH_DURATION, "n/a"),
+            result.get(DATA_LAST_BRUSH_DURATION_SCHEDULED, "n/a"),
             payload[8],
             payload.hex(),
         )
@@ -1284,14 +1289,23 @@ def _parse_info_t1_response(payload: bytes) -> dict[str, Any]:
             DATA_LAST_BRUSH_PNUM: int(payload[11]),
         }
 
+        # The truncated record keeps bytes 0-12: bytes 7-8 (payload 12-13) are the
+        # scheduled programme length, bytes 9-10 (payload 14-15) validDuration.
         if len(payload) >= 14:
-            result[DATA_LAST_BRUSH_DURATION] = (payload[12] << 8) | payload[13]
+            scheduled_s = (payload[12] << 8) | payload[13]
+            valid_s = (payload[14] << 8) | payload[15] if len(payload) >= 16 else 0
+            real_s = _real_duration_s(scheduled_s, valid_s)
+            if real_s is not None:
+                result[DATA_LAST_BRUSH_DURATION] = real_s
+            if scheduled_s > 0:
+                result[DATA_LAST_BRUSH_DURATION_SCHEDULED] = scheduled_s
 
         _LOGGER.debug(
-            "Oclean 0307 inline: ts=%d pNum=%d duration=%s s (raw: %s)",
+            "Oclean 0307 inline: ts=%d pNum=%d duration=%s s scheduled=%s s (raw: %s)",
             timestamp_s,
             result[DATA_LAST_BRUSH_PNUM],
             result.get(DATA_LAST_BRUSH_DURATION, "n/a"),
+            result.get(DATA_LAST_BRUSH_DURATION_SCHEDULED, "n/a"),
             payload.hex(),
         )
         return result

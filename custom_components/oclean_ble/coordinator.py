@@ -1282,7 +1282,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         new_ts = collected.get(DATA_LAST_BRUSH_TIME, 0)
         prev_ts = self._last_raw.get(DATA_LAST_BRUSH_TIME) or 0
         if new_ts and new_ts > prev_ts:
-            for key in _ENRICHMENT_KEYS:
+            # The durations are persistent keys, but some inline records carry no
+            # real duration (OCLEANX20/V1a): never show the previous session's.
+            for key in (*_ENRICHMENT_KEYS, DATA_LAST_BRUSH_DURATION, DATA_LAST_BRUSH_DURATION_SCHEDULED):
                 if key not in collected:
                     merged.pop(key, None)
 
@@ -1671,7 +1673,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 model_id == "OCLEANV1a"
                 and new_ts > prev_ts
                 and DATA_LAST_BRUSH_PNUM in collected
-                and DATA_LAST_BRUSH_DURATION in collected
+                and (DATA_LAST_BRUSH_DURATION in collected or DATA_LAST_BRUSH_DURATION_SCHEDULED in collected)
                 and not any(key in collected for key in _ENRICHMENT_KEYS)
             )
 

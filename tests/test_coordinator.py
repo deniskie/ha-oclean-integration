@@ -483,6 +483,42 @@ class TestDataPersistence:
         assert result[DATA_LAST_BRUSH_SCORE] == 88
 
     @pytest.mark.asyncio
+    async def test_stale_duration_cleared_on_new_inline_session_without_duration(self):
+        """OCLEANX20/V1a inline 0307 carries only the scheduled length: the previous
+        session's real duration must not stay next to the new timestamp."""
+        coordinator = _make_coordinator()
+        coordinator._store_loaded = True
+        coordinator._last_raw = {DATA_LAST_BRUSH_TIME: 1, DATA_LAST_BRUSH_DURATION: 95}
+        # Real OCLEANX20 payload: 2026-03-09 07:57:38, pNum 3, scheduled 180 s.
+        notif = bytes.fromhex("03072a422300000000008d1a03090739260300b4")
+
+        client = _make_bleak_client(battery_value=41)
+
+        async def fake_start_notify(uuid, handler):
+            handler(None, bytearray(notif))
+
+        client.start_notify = AsyncMock(side_effect=fake_start_notify)
+
+        with (
+            patch("custom_components.oclean_ble.coordinator.bluetooth") as bt_mock,
+            patch(
+                "custom_components.oclean_ble.coordinator.establish_connection",
+                new_callable=AsyncMock,
+                return_value=client,
+            ),
+            patch("custom_components.oclean_ble.coordinator.asyncio.sleep", new_callable=AsyncMock),
+            patch(
+                "custom_components.oclean_ble.coordinator.import_new_sessions", new_callable=AsyncMock, return_value=0
+            ),
+        ):
+            bt_mock.async_last_service_info.return_value = _make_service_info()
+            result = await coordinator._poll_device()
+
+        assert result[DATA_LAST_BRUSH_TIME] > 1
+        assert result.get(DATA_LAST_BRUSH_DURATION) is None
+        assert result.get("last_brush_duration_scheduled") == 180
+
+    @pytest.mark.asyncio
     async def test_stale_enrichment_cleared_on_new_session_without_enrichment(self):
         """OCLEANY3P inline 0307 (session_count=0): stale score/areas/pressure must be
         cleared when a new session timestamp arrives but no enrichment data is received.
