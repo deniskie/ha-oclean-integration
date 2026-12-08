@@ -15,6 +15,7 @@ from custom_components.oclean_ble.const import (
     DATA_BATTERY,
     DATA_LAST_BRUSH_AREAS,
     DATA_LAST_BRUSH_DURATION,
+    DATA_LAST_BRUSH_PNUM,
     DATA_LAST_BRUSH_PRESSURE,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
@@ -3537,3 +3538,57 @@ class TestY3pbBindingConfirmation:
         assert not needs_binding_confirmation("OCLEANY3P")
         assert not needs_binding_confirmation(None)
         assert not needs_binding_confirmation("")
+
+
+# ---------------------------------------------------------------------------
+# OCLEANY3P: undated placeholder first in a *B# page
+# ---------------------------------------------------------------------------
+
+
+class TestY3PUndatedFirstRecord:
+    """An undated Elite placeholder must not switch the page to the Y3P-stream layout."""
+
+    # Placeholder as observed on OCLEANY3P fw 1.0.0.41: zero date, empty arrays, FF trailer.
+    _UNDATED = bytes(6) + bytes([0x05, 0x00, 0x78]) + bytes(25) + b"\x00" + b"\xff" * 7
+
+    def _run(self, records, model_id):
+        coord = _make_coordinator()
+        collected: dict = {DATA_MODEL_ID: model_id} if model_id else {}
+        sessions: list = []
+        handler, _ = coord._make_notification_handler(collected, sessions, set(), asyncio.Event())
+        for packet in _make_t1_c3352g_packets(records):
+            handler(None, bytearray(packet))
+        return sessions
+
+    def test_undated_first_keeps_c3352g_layout_on_elite(self):
+        # More than a year old: the Y3P-stream parser ignores byte 0 and would
+        # infer the current year; it also drops pNum.
+        dated = _make_c3352g_record_bytes(year=2025, month=3, day=1, hour=7, minute=5, pnum=7, duration=120, score=88)
+        assert len(self._UNDATED) == T1_C3352G_RECORD_SIZE
+
+        sessions = self._run([self._UNDATED, dated], "OCLEANY3P")
+
+        # The placeholder is dropped; the dated record keeps its real year and pNum.
+        assert len(sessions) == 1
+        import datetime
+
+        dt = datetime.datetime.fromtimestamp(sessions[0][DATA_LAST_BRUSH_TIME])
+        assert (dt.year, dt.month, dt.day, dt.hour, dt.minute) == (2025, 3, 1, 7, 5)
+        assert sessions[0][DATA_LAST_BRUSH_PNUM] == 7
+        assert sessions[0][DATA_LAST_BRUSH_SCORE] == 88
+
+    def test_undated_first_then_legacy_zero_year_records_use_y3p_parser(self):
+        """Legacy zero-year page with an undated placeholder first must not be dropped."""
+        legacy = bytearray(_make_c3352g_record_bytes(month=3, day=9, hour=8, minute=30, duration=120, score=80))
+        legacy[0] = 0x00
+        sessions = self._run([self._UNDATED, bytes(legacy)], "OCLEANY3P")
+        assert len(sessions) == 1
+        assert sessions[0][DATA_LAST_BRUSH_SCORE] == 80
+
+    def test_legacy_zero_year_stream_still_uses_y3p_parser(self):
+        """byte 0 == 0 with a real month is the legacy Y3P stream and must still parse."""
+        legacy = bytearray(_make_c3352g_record_bytes(month=3, day=9, hour=8, minute=30, duration=120, score=80))
+        legacy[0] = 0x00
+        sessions = self._run([bytes(legacy)], "OCLEANY3P")
+        assert len(sessions) == 1
+        assert sessions[0][DATA_LAST_BRUSH_SCORE] == 80
