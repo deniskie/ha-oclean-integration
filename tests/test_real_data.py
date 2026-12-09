@@ -85,9 +85,9 @@ class TestReal0303StateResponse:
         ):
             assert key not in result, f"Unexpected key in STATE response: {key}"
 
-    def test_only_battery_key_present(self):
+    def test_only_battery_keys_present(self):
         result = parse_notification(self.RAW_BATTERY_29)
-        assert set(result.keys()) == {"battery"}
+        assert set(result.keys()) == {"battery", "battery_voltage"}
 
     def test_battery_is_int(self):
         result = parse_notification(self.RAW_BATTERY_29)

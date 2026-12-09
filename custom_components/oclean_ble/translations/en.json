@@ -113,6 +113,12 @@
       "last_poll": {
         "name": "Last Poll"
       },
+      "battery_voltage": {
+        "name": "Battery Voltage"
+      },
+      "stored_sessions": {
+        "name": "Stored Sessions"
+      },
       "cleaned_zones": {
         "name": "Cleaned Zones"
       },

@@ -113,6 +113,12 @@
       "last_poll": {
         "name": "Letzte Abfrage"
       },
+      "battery_voltage": {
+        "name": "Akkuspannung"
+      },
+      "stored_sessions": {
+        "name": "Gespeicherte Sitzungen"
+      },
       "cleaned_zones": {
         "name": "Gereinigte Zonen"
       },

@@ -37,6 +37,8 @@ class OcleanDeviceData:
     last_brush_pressure_code: int | None = None
     last_brush_gesture_array: list[int] | None = None
     last_brush_power_array: list[int] | None = None
+    battery_voltage: int | None = None
+    stored_sessions: int | None = None
     last_poll: int | None = None
 
     # ------------------------------------------------------------------
@@ -79,5 +81,7 @@ class OcleanDeviceData:
             last_brush_pressure_code=data.get("last_brush_pressure_code"),
             last_brush_gesture_array=data.get("last_brush_gesture_array"),
             last_brush_power_array=data.get("last_brush_power_array"),
+            battery_voltage=data.get("battery_voltage"),
+            stored_sessions=data.get("stored_sessions"),
             last_poll=data.get("last_poll"),
         )

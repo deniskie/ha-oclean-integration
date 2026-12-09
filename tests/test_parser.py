@@ -319,9 +319,9 @@ class TestParseStateResponse:
         # 1-byte payload → no battery
         result = _parse_state_response(bytes([0x02]))
         assert result == {}
-        # 3-byte payload → no battery (byte 3 absent)
+        # 3-byte payload → no battery (byte 3 absent), voltage only
         result = _parse_state_response(bytes([0x02, 0x0E, 0x39]))
-        assert result == {}
+        assert result == {"battery_voltage": 3641}
 
     def test_empty_payload_returns_empty(self):
         assert _parse_state_response(b"") == {}
@@ -329,6 +329,18 @@ class TestParseStateResponse:
     def test_exact_4_bytes_extracts_battery(self):
         payload = bytes([0x02, 0x0E, 0x38, 0x1B])  # battery = 0x1b = 27
         assert _parse_state_response(payload)["battery"] == 27
+
+    def test_battery_voltage_from_bytes_1_2(self):
+        # Real replies: 0x0e46 = 3654 mV at 27 %, 0x109a = 4250 mV at 100 %.
+        assert _parse_state_response(bytes.fromhex("020e461b0100"))["battery_voltage"] == 3654
+        assert _parse_state_response(bytes.fromhex("02109a640200"))["battery_voltage"] == 4250
+
+    def test_battery_voltage_outside_li_ion_range_ignored(self):
+        # 0x4b00 = 19200 mV and 0x0000 are not a cell voltage.
+        assert "battery_voltage" not in _parse_state_response(bytes([0x02, 0x4B, 0x00, 0x1D]))
+        result = _parse_state_response(bytes([0x02, 0x00, 0x00, 0x1D]))
+        assert "battery_voltage" not in result
+        assert result["battery"] == 29
 
 
 # ---------------------------------------------------------------------------

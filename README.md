@@ -147,6 +147,8 @@ The pictures follow the light or dark mode of your browser or device, not the Ho
 | HW Revision | `_hw_revision` | Hardware revision, e.g. `Rev.D` or `HH 000B 0001` | ✅ |
 | MAC Address | `_mac_address` | Bluetooth MAC address | ✅ |
 | Last Poll | `_last_poll` | Time of the last successful poll | ✅ |
+| Battery Voltage | `_battery_voltage` | Battery voltage in mV, from the status reply (about 3.6 V when low, 4.2 V when full) | ✅ |
+| Stored Sessions | `_stored_sessions` | Sessions still stored on the brush. The official app clears them after each sync; this integration does not, so the number grows until the app syncs | ✅ |
 | Signal strength | `_signal_strength` | Bluetooth RSSI from HA's Bluetooth stack – available between polls; `by_scanner` lists each adapter/proxy | ✅ |
 | Gesture | `_gesture` | Raw gesture code (0–3) – meaning unknown, **disabled by default** | ⚠️ |
 

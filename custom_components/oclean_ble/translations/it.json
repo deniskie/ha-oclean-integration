@@ -213,6 +213,12 @@
       "last_poll": {
         "name": "Ultimo aggiornamento"
       },
+      "battery_voltage": {
+        "name": "Tensione batteria"
+      },
+      "stored_sessions": {
+        "name": "Sessioni memorizzate"
+      },
       "cleaned_zones": {
         "name": "Zone pulite"
       },

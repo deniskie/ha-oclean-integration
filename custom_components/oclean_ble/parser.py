@@ -14,9 +14,12 @@ from typing import Any
 from .const import (
     A1_PRESET_PLANS,
     AREA_COVERAGE_NORM_THRESHOLD,
+    BATTERY_VOLTAGE_MAX_MV,
+    BATTERY_VOLTAGE_MIN_MV,
     COVERAGE_PRESSURE_THRESHOLD,
     DATA_AREA_REMIND,
     DATA_BATTERY,
+    DATA_BATTERY_VOLTAGE,
     DATA_BRUSH_HEAD_DAYS,
     DATA_BRUSH_HEAD_MAX_DAYS,
     DATA_BRUSH_HEAD_USAGE,
@@ -442,10 +445,12 @@ def _parse_state_response(payload: bytes) -> dict[str, Any]:
 
     Observed byte layout on Oclean X (response to CMD_QUERY_STATUS 0303):
       byte 0: status flags (observed: always 0x02 on Oclean X)
-      byte 1: unknown (observed: 0x0e, 0x0f – varies between polls)
-      byte 2: unknown (observed: 0x4b, 0x00 – varies; earlier "cached score" hypothesis disproved)
+      bytes 1-2: battery voltage in mV, big-endian. The app does not read them
+                 (it takes only byte 0 = status and byte 3 = capacity); the meaning
+                 comes from logs, where the value rises with byte 3 on every device
+                 (0x0e30 = 3632 mV at 22 %, 0x109a = 4250 mV at 100 %).
       byte 3: battery % (confirmed: matches GATT Battery Characteristic read)
-      bytes 4-5: unknown (observed: 0x00 0x00)
+      bytes 4-5: unknown (observed: 0x00-0x0d 0x00)
 
     Note: last_brush_score and last_brush_duration are NOT available from the
     STATE (0303) notification. They arrive via the INFO response (0308) path
@@ -463,19 +468,20 @@ def _parse_state_response(payload: bytes) -> dict[str, Any]:
         if 0 <= batt <= 100:
             result[DATA_BATTERY] = batt
 
+    # bytes 1-2 = battery voltage in mV (big-endian). Values outside a Li-ion
+    # cell's range mean a different layout and are dropped.
+    if len(payload) >= 3:
+        millivolts = (payload[1] << 8) | payload[2]
+        if BATTERY_VOLTAGE_MIN_MV <= millivolts <= BATTERY_VOLTAGE_MAX_MV:
+            result[DATA_BATTERY_VOLTAGE] = millivolts
+
     _LOGGER.debug("Oclean STATE parsed: %s (raw: %s)", result, payload.hex())
 
     # Log unknown bytes to help identify their purpose over time.
     # Enable via:  logger: logs: custom_components.oclean_ble: debug
     _LOGGER.debug(
-        "Oclean STATE unknown bytes –"
-        " b0=0x%02x (bit0=unused)"
-        " b1=0x%02x (unknown, varies)"
-        " b2=0x%02x (unknown, varies)"
-        " b4-5=%s (unknown, always 0x0000 so far)",
+        "Oclean STATE unknown bytes – b0=0x%02x (bit0=unused) b4-5=%s",
         payload[0],
-        payload[1] if len(payload) > 1 else -1,
-        payload[2] if len(payload) > 2 else -1,
         payload[4:6].hex() if len(payload) >= 6 else "n/a",
     )
 

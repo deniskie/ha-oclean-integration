@@ -17,6 +17,7 @@ from homeassistant.const import (
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
+    UnitOfElectricPotential,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -27,6 +28,7 @@ from .const import (
     CONF_MAC_ADDRESS,
     DATA_BATTERY,
     DATA_BATTERY_UPDATED,
+    DATA_BATTERY_VOLTAGE,
     DATA_BRUSH_HEAD_DAYS,
     DATA_BRUSH_HEAD_USAGE,
     DATA_BRUSH_MODE,
@@ -47,6 +49,7 @@ from .const import (
     DATA_LAST_BRUSH_TIME,
     DATA_LAST_POLL,
     DATA_MODEL_ID,
+    DATA_STORED_SESSIONS,
     DATA_SW_VERSION,
     DOMAIN,
     SCHEME_NAMES,
@@ -175,6 +178,25 @@ SENSOR_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
         translation_key=DATA_LAST_POLL,
         device_class=SensorDeviceClass.TIMESTAMP,
         icon="mdi:clock-check-outline",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    # 0303 STATE bytes 1-2 (not read by the app; meaning taken from logs).
+    SensorEntityDescription(
+        key=DATA_BATTERY_VOLTAGE,
+        translation_key=DATA_BATTERY_VOLTAGE,
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
+        icon="mdi:battery-charging-outline",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    # Record count from the 0307 *B# header: sessions the brush still stores.
+    # The app clears them after each cloud upload (0202); the integration does not.
+    SensorEntityDescription(
+        key=DATA_STORED_SESSIONS,
+        translation_key=DATA_STORED_SESSIONS,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:database-outline",
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     # Gesture code: raw 0-3 value (APK: BrushRecordEntity.gesture). Disabled by
