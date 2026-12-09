@@ -150,6 +150,27 @@ The pictures follow the light or dark mode of your browser or device, not the Ho
 | Signal strength | `_signal_strength` | Bluetooth RSSI from HA's Bluetooth stack – available between polls; `by_scanner` lists each adapter/proxy | ✅ |
 | Gesture | `_gesture` | Raw gesture code (0–3) – meaning unknown, **disabled by default** | ⚠️ |
 
+### Event: `oclean_ble_brush_session`
+
+Fired once for every newly imported brushing session, oldest first, also for sessions brushed while Home Assistant was offline (they arrive with their real time). Sessions that were already on the brush when the integration was set up are not announced.
+
+| Field | Content |
+|-------|---------|
+| `device_id`, `mac`, `device_name` | The brush |
+| `timestamp`, `unix_ts` | When the session was brushed (ISO 8601 / Unix seconds) |
+| `duration`, `duration_scheduled` | Brushed time and programme length in seconds (`null` when the brush does not report it) |
+| `score`, `coverage`, `pnum` | Score, coverage % and programme number (`null` when not reported) |
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: oclean_ble_brush_session
+actions:
+  - action: notify.notify
+    data:
+      message: "Brushed {{ trigger.event.data.duration }} s, score {{ trigger.event.data.score }}"
+```
+
 ---
 
 ## Configuration

@@ -86,6 +86,7 @@ from .const import (
     DIS_MODEL_UUID,
     DIS_SW_REV_UUID,
     DOMAIN,
+    EVENT_BRUSH_SESSION,
     MAX_SESSION_PAGES,
     OCLEANY3M_SCHEMES,
     READ_NOTIFY_CHAR_UUID,
@@ -566,6 +567,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # last_session_ts is reset on load so the device's backlog is re-imported
         # into statistics without being counted again (issue #172).
         self._new_session_baseline_ts: int = 0
+        # Newest session already announced via EVENT_BRUSH_SESSION. Own cursor:
+        # _last_session_ts only advances when the statistics import works, and
+        # events must not repeat when it does not. None = never set (fresh
+        # install): the first poll only sets it, so stored history is not replayed.
+        self._last_event_ts: int | None = None
         self._store_loaded: bool = False
 
         # User-controlled device settings (write-only; state persisted locally).
@@ -1117,6 +1123,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self._daily_brush_seconds = stored.get("daily_brush_seconds", 0)
             self._brush_head_sw_count = stored.get("brush_head_sw_count", 0)
             self._active_scheme_pnum = stored.get("active_scheme_pnum")
+            # Upgrade from a version without events: sessions already imported
+            # into statistics are not announced again.
+            if "last_event_ts" not in stored:
+                self._last_event_ts = self._last_session_ts
+            elif stored["last_event_ts"] is None:
+                self._last_event_ts = None  # saved before the first poll: still a fresh install
+            elif _is_plausible_session_ts(stored["last_event_ts"]):
+                self._last_event_ts = int(stored["last_event_ts"])
+            else:
+                self._last_event_ts = self._last_session_ts
             if last_session:
                 self._last_raw.update(last_session)
             self._log.debug(
@@ -1169,6 +1185,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 "daily_brush_seconds": self._daily_brush_seconds,
                 "brush_head_sw_count": self._brush_head_sw_count,
                 "active_scheme_pnum": self._active_scheme_pnum,
+                "last_event_ts": self._last_event_ts,
                 "last_session": last_session,
             }
         )
@@ -1237,6 +1254,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         count_threshold = max(self._last_session_ts, self._new_session_baseline_ts)
         new_session_count = sum(1 for s in all_sessions if s.get(DATA_LAST_BRUSH_TIME, 0) > count_threshold)
         self._add_daily_brush_time(all_sessions, count_threshold)
+        self._fire_session_events(all_sessions, count_threshold)
 
         # Import new sessions into HA long-term statistics
         if all_sessions:
@@ -1894,6 +1912,49 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 collected.update({k: latest[k] for k in _SESSION_SNAPSHOT_KEYS if k in latest})
             collected.update(pushed)
         return kept
+
+    def _fire_session_events(self, sessions: list[dict[str, Any]], count_threshold: int) -> None:
+        """Fire EVENT_BRUSH_SESSION once per new session, oldest first."""
+        newest = max((int(s.get(DATA_LAST_BRUSH_TIME) or 0) for s in sessions), default=0)
+        if self._last_event_ts is None:
+            # Fresh install: start after what the brush already stores, and not
+            # before now, so a later poll that reads the history does not replay it.
+            self._last_event_ts = max(newest, count_threshold, int(time.time()))
+            self._log.debug("session events: cursor initialised to %d", self._last_event_ts)
+            return
+        threshold = max(self._last_event_ts, count_threshold)
+        # One event per timestamp; keep the most complete record if one repeats.
+        by_ts: dict[int, dict[str, Any]] = {}
+        for s in sessions:
+            ts = int(s.get(DATA_LAST_BRUSH_TIME) or 0)
+            if ts > threshold and len(s) >= len(by_ts.get(ts, {})):
+                by_ts[ts] = s
+        if not by_ts:
+            return
+        new = [by_ts[ts] for ts in sorted(by_ts)]
+        device_id = None
+        with contextlib.suppress(Exception):
+            entry = self._lookup_device_entry(dr.async_get(self.hass))
+            device_id = entry.id if entry else None
+        for s in new:
+            ts = int(s[DATA_LAST_BRUSH_TIME])
+            self.hass.bus.async_fire(
+                EVENT_BRUSH_SESSION,
+                {
+                    "device_id": device_id,
+                    "mac": self._mac,
+                    "device_name": self._device_name,
+                    "timestamp": datetime.datetime.fromtimestamp(ts).astimezone().isoformat(),
+                    "unix_ts": ts,
+                    "duration": s.get(DATA_LAST_BRUSH_DURATION),
+                    "duration_scheduled": s.get(DATA_LAST_BRUSH_DURATION_SCHEDULED),
+                    "score": s.get(DATA_LAST_BRUSH_SCORE),
+                    "coverage": s.get(DATA_LAST_BRUSH_COVERAGE),
+                    "pnum": s.get(DATA_LAST_BRUSH_PNUM),
+                },
+            )
+        self._last_event_ts = int(new[-1][DATA_LAST_BRUSH_TIME])
+        self._log.debug("session events: fired %d, cursor now %d", len(new), self._last_event_ts)
 
     def _lookup_device_entry(self, device_registry: Any) -> Any:
         """Return this device's registry entry.
