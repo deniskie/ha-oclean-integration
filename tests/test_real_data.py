@@ -177,7 +177,12 @@ class TestReal0307Session1_Score100:
 
     def test_expected_keys_only(self):
         result = parse_notification(self.RAW)
-        assert set(result.keys()) == {"last_brush_time", "last_brush_pnum", "last_brush_duration"}
+        assert set(result.keys()) == {
+            "last_brush_time",
+            "last_brush_pnum",
+            "last_brush_duration",
+            "last_brush_duration_scheduled",
+        }
 
 
 class TestReal0307Session2_Score1:
@@ -216,7 +221,12 @@ class TestReal0307Session2_Score1:
 
     def test_expected_keys_only(self):
         result = parse_notification(self.RAW)
-        assert set(result.keys()) == {"last_brush_time", "last_brush_pnum", "last_brush_duration"}
+        assert set(result.keys()) == {
+            "last_brush_time",
+            "last_brush_pnum",
+            "last_brush_duration",
+            "last_brush_duration_scheduled",
+        }
 
 
 class TestReal0307Session3_Score90:
@@ -255,7 +265,12 @@ class TestReal0307Session3_Score90:
 
     def test_expected_keys_only(self):
         result = parse_notification(self.RAW)
-        assert set(result.keys()) == {"last_brush_time", "last_brush_pnum", "last_brush_duration"}
+        assert set(result.keys()) == {
+            "last_brush_time",
+            "last_brush_pnum",
+            "last_brush_duration",
+            "last_brush_duration_scheduled",
+        }
 
 
 class TestReal0307Session4_ValidDurationDiffersFromDuration:
@@ -284,7 +299,10 @@ class TestReal0307Session4_ValidDurationDiffersFromDuration:
         assert parse_notification(self.RAW)["last_brush_pnum"] == 76
 
     def test_duration(self):
-        assert parse_notification(self.RAW)["last_brush_duration"] == 150
+        """Reported duration is validDuration (11 s), as for full m18f records (#123)."""
+        result = parse_notification(self.RAW)
+        assert result["last_brush_duration"] == 11
+        assert result["last_brush_duration_scheduled"] == 150
 
     def test_valid_duration_differs_from_duration(self):
         """validDuration (bytes 14-15 = 0x000b = 11 s) differs from duration (150 s)."""
@@ -300,7 +318,12 @@ class TestReal0307Session4_ValidDurationDiffersFromDuration:
 
     def test_expected_keys_only(self):
         result = parse_notification(self.RAW)
-        assert set(result.keys()) == {"last_brush_time", "last_brush_pnum", "last_brush_duration"}
+        assert set(result.keys()) == {
+            "last_brush_time",
+            "last_brush_pnum",
+            "last_brush_duration",
+            "last_brush_duration_scheduled",
+        }
 
 
 # ===========================================================================
@@ -327,11 +350,11 @@ class TestReal0307CrossSession:
             assert "last_brush_score" not in result, f"Unexpected score in {raw_hex[:20]}…"
 
     def test_all_sessions_produce_pnum_and_duration(self):
-        """pNum (byte 11) and duration (bytes 12-13) are extracted from every 0307."""
+        """pNum (byte 11) and scheduled duration (bytes 12-13) are extracted from every 0307."""
         for raw_hex, *_, pnum, duration_s in self.SESSIONS:
             result = parse_notification(bytes.fromhex(raw_hex))
             assert result.get("last_brush_pnum") == pnum, f"pNum mismatch for {raw_hex[:20]}…"
-            assert result.get("last_brush_duration") == duration_s, f"Duration mismatch for {raw_hex[:20]}…"
+            assert result.get("last_brush_duration_scheduled") == duration_s, f"Duration mismatch for {raw_hex[:20]}…"
 
     def test_all_sessions_produce_timestamp(self):
         for raw_hex, year, month, day, hour, minute, second, *_ in self.SESSIONS:

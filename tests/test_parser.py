@@ -939,6 +939,20 @@ class TestParseNotificationInfoT1Routing:
         expected = _expected_t1_ts(2026, 1, 10, 7, 30, 0)
         assert result["last_brush_time"] == expected
 
+    def test_0307_inline_prefers_valid_duration_over_scheduled(self):
+        """Standard inline: payload 12-13 = scheduled, 14-15 = validDuration (aborted session)."""
+        # 2026-02-21 16:44:28, pNum 0, scheduled 120 s, valid 31 s
+        raw = bytes.fromhex("03072a422300001a0215102c1c000078001f0201")
+        result = parse_notification(raw)
+        assert result["last_brush_duration"] == 31
+        assert result["last_brush_duration_scheduled"] == 120
+
+    def test_0307_inline_falls_back_to_scheduled_without_valid_duration(self):
+        raw = bytes.fromhex("03072a422300001a0215102c1c00007800000201")
+        result = parse_notification(raw)
+        assert result["last_brush_duration"] == 120
+        assert result["last_brush_duration_scheduled"] == 120
+
     def test_0307_ocleanx20_extended_offset_inline(self):
         """OCLEANX20: session_count=0 + year_byte=0 → parse at offset 9 (real log payload)."""
         import datetime
@@ -955,7 +969,9 @@ class TestParseNotificationInfoT1Routing:
         assert dt.minute == 57
         assert dt.second == 38
         assert result["last_brush_pnum"] == 3
-        assert result["last_brush_duration"] == 180
+        # bytes 16-17 are the scheduled programme length; the real duration is cut off
+        assert result["last_brush_duration_scheduled"] == 180
+        assert "last_brush_duration" not in result
 
     def test_0307_ocleany3p_session_count_gt0_year_byte_0_still_deferred(self):
         """OCLEANY3P: session_count>0 + year_byte=0 → deferred push, return {}."""
@@ -2265,7 +2281,8 @@ class TestParseT1OcleanX20Inline:
         result = _parse_t1_ocleanx20_inline(payload)
         assert "last_brush_time" in result
         assert result["last_brush_pnum"] == 3
-        assert result.get("last_brush_duration") == 180
+        assert result.get("last_brush_duration_scheduled") == 180
+        assert "last_brush_duration" not in result
 
     def test_zero_duration_not_stored(self):
         """duration==0 must not appear in the result dict."""
@@ -2276,7 +2293,7 @@ class TestParseT1OcleanX20Inline:
         payload[11] = 1
         # bytes 16-17: duration = 0x0000
         result = _parse_t1_ocleanx20_inline(bytes(payload))
-        assert "last_brush_duration" not in result
+        assert "last_brush_duration_scheduled" not in result
 
     def test_parse_error_returns_empty(self):
         """An IndexError/OverflowError inside the try block must return {}."""
@@ -2301,7 +2318,7 @@ class TestParseNotificationInfoT1OcleanV1aRouting:
     Real logs show that OCLEANV1a currently follows the same extended-offset inline
     0307 path as OCLEANX20: session_count == 0, year_byte == 0 at byte 5, and the
     actual session record starts at offset 9. The parser must reliably extract
-    timestamp / pNum / duration while leaving score / areas / pressure absent when
+    timestamp / pNum / scheduled programme length while leaving score / areas / pressure absent when
     no enrichment packets (2604 / 021f / 0308 / 0000) arrive.
     """
 
@@ -2326,7 +2343,8 @@ class TestParseNotificationInfoT1OcleanV1aRouting:
 
         assert result["last_brush_time"] == _expected_t1_ts(*expected)
         assert result["last_brush_pnum"] == 1
-        assert result["last_brush_duration"] == 120
+        assert result["last_brush_duration_scheduled"] == 120
+        assert "last_brush_duration" not in result
 
         assert "last_brush_score" not in result
         assert "last_brush_areas" not in result
