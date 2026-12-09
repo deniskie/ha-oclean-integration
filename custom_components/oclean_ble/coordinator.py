@@ -1442,6 +1442,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             _t1["parse_fn"] = parse_t1_c3385w0_record
             records = split_t1_records(buf, allow_short=_t1["allow_short"])
             num_records = len(records)
+            if parse_fn is None:
+                # Page started with an undated OCLEANY3P placeholder: the first
+                # dated record tells the layout (year byte set → C3352g).
+                first_dated = next((r for r in records if any(r[:6])), None)
+                parse_fn = (
+                    parse_y3p_stream_record
+                    if first_dated is not None and first_dated[0] == 0x00
+                    else parse_t1_c3352g_record
+                )
+                _log.debug("*B# undated first record: using %s", parse_fn.__name__)
             # OCLEANY3PD uses the APK Y3PD coverage threshold (10) instead of the
             # default (9); all other TYPE1 models use the default.
             _model = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None) or ""
@@ -1545,10 +1555,17 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                         # Air 1 family: own record layout (APK g/f mode 1, issue #162)
                         _t1["parse_fn"] = parse_a1_record
                         _parser_name = "A1"
+                    elif str(_model_id or "").startswith("OCLEANY3P") and payload[5:11] == bytes(6):
+                        # OCLEANY3P firmware can keep an undated placeholder entry
+                        # (date bytes 0-5 all zero) and, the history being circular,
+                        # put it first. Its zero byte 0 says nothing about the page
+                        # layout: decide at flush time from the first dated record.
+                        _t1["parse_fn"] = None
+                        _parser_name = "Y3P (decided by first dated record)"
                     elif payload[5] == 0x00:
                         _t1["parse_fn"] = parse_y3p_stream_record
                         _parser_name = "Y3P-stream"
-                    elif (collected.get(DATA_MODEL_ID) or "").startswith("OCLEANY3P"):
+                    elif str(_model_id or "").startswith("OCLEANY3P"):
                         _t1["parse_fn"] = parse_t1_c3352g_record
                         _parser_name = "C3352g (Y3P)"
                     else:
