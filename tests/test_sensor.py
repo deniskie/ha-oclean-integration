@@ -707,3 +707,48 @@ class TestOcleanRssiSensorScannerNames:
         monkeypatch.setattr(bluetooth, "async_scanner_devices_by_address", MagicMock(return_value=[device]))
 
         assert sensor.extra_state_attributes["by_scanner"] == {"?": -66}
+
+
+# ---------------------------------------------------------------------------
+# OcleanBatterySensor – last_updated attribute
+# ---------------------------------------------------------------------------
+
+
+class TestOcleanBatterySensor:
+    def _sensor(self, data):
+        from custom_components.oclean_ble.sensor import SENSOR_DESCRIPTIONS, OcleanBatterySensor
+
+        desc = next(d for d in SENSOR_DESCRIPTIONS if d.key == "battery")
+        return OcleanBatterySensor(_make_coordinator(data=data), desc, "AA:BB:CC:DD:EE:FF", "Oclean")
+
+    def test_last_updated_attribute(self):
+        from datetime import datetime
+
+        sensor = self._sensor({"battery": 64, "battery_updated": 1_700_000_000})
+        assert sensor.native_value == 64
+        attrs = sensor.extra_state_attributes
+        assert datetime.fromisoformat(attrs["last_updated"]).timestamp() == 1_700_000_000
+
+    def test_no_attribute_without_timestamp(self):
+        assert self._sensor({"battery": 64}).extra_state_attributes is None
+
+    def test_no_attribute_without_data(self):
+        assert self._sensor(None).extra_state_attributes is None
+
+    def test_setup_uses_battery_sensor_class(self):
+        import asyncio
+
+        from custom_components.oclean_ble.sensor import OcleanBatterySensor, async_setup_entry
+
+        coord = _make_coordinator(data={})
+        hass = MagicMock()
+        hass.data = {"oclean_ble": {"entry1": coord}}
+        entry = MagicMock()
+        entry.entry_id = "entry1"
+        entry.data = {"mac_address": "AA:BB:CC:DD:EE:FF", "device_name": "Oclean"}
+        entry.runtime_data = coord
+        added: list = []
+        asyncio.run(async_setup_entry(hass, entry, added.extend))
+        battery = [e for e in added if getattr(getattr(e, "entity_description", None), "key", None) == "battery"]
+        assert len(battery) == 1
+        assert isinstance(battery[0], OcleanBatterySensor)
