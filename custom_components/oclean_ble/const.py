@@ -222,6 +222,14 @@ DATA_BRUSH_HEAD_MAX_DAYS = "brush_head_max_days"  # headMaxTimeLong, 0302 data b
 DATA_AREA_REMIND = "area_remind"  # bool: zone reminder switch from the 0302 settings frame (data byte 23)
 DATA_OVER_PRESSURE = "over_pressure"  # bool: over-pressure alert from the 0302 settings frame (data byte 22)
 DATA_BATTERY_UPDATED = "battery_updated"  # Unix timestamp of the last real battery reading
+# Battery voltage in mV: 0303 STATE bytes 1-2 (big-endian). Not read by the app;
+# identified from logs (rises with byte 3 across all devices, 3632 mV @ 22 % to 4250 mV @ 100 %).
+DATA_BATTERY_VOLTAGE = "battery_voltage"
+BATTERY_VOLTAGE_MIN_MV = 2500  # plausibility window for a single Li-ion cell
+BATTERY_VOLTAGE_MAX_MV = 4500
+# Sessions stored on the brush: record count from the 0307 *B# header. The brush
+# keeps them until 0202 (clearRunningDate), which the integration never sends.
+DATA_STORED_SESSIONS = "stored_sessions"
 DATA_LAST_POLL = "last_poll"  # Unix timestamp (seconds) of the last successful BLE poll
 DATA_DURATION_RATIO = "duration_ratio"  # int 0-100+: duration/240*100 (APK: MineReportModel.timeLongRatio)
 

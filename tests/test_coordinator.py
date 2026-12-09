@@ -13,6 +13,7 @@ import pytest
 
 from custom_components.oclean_ble.const import (
     DATA_BATTERY,
+    DATA_BATTERY_VOLTAGE,
     DATA_LAST_BRUSH_AREAS,
     DATA_LAST_BRUSH_DURATION,
     DATA_LAST_BRUSH_PNUM,
@@ -20,6 +21,7 @@ from custom_components.oclean_ble.const import (
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
     DATA_MODEL_ID,
+    DATA_STORED_SESSIONS,
     DATA_SW_VERSION,
 )
 
@@ -2187,9 +2189,33 @@ class TestT1C3352gReassembly:
             patch("custom_components.oclean_ble.coordinator.import_new_sessions", side_effect=fake_import),
         ):
             bt_mock.async_last_service_info.return_value = _make_service_info()
-            await coordinator._poll_device()
+            self.last_result = await coordinator._poll_device()
 
         return captured
+
+    @pytest.mark.asyncio
+    async def test_header_count_reported_as_stored_sessions(self):
+        """The *B# record count is what the brush still stores."""
+        records = [
+            _make_c3352g_record_bytes(month=3, day=9, hour=8, minute=0, second=0, duration=120, score=80),
+            _make_c3352g_record_bytes(month=3, day=10, hour=8, minute=0, second=0, duration=90, score=70),
+        ]
+        await self._run_poll(self._make_client_firing_notifications(*_make_t1_c3352g_packets(records)))
+        assert self.last_result[DATA_STORED_SESSIONS] == 2
+
+    @pytest.mark.asyncio
+    async def test_zero_count_with_inline_record_reports_zero_stored(self):
+        """count=0 + the 13-byte last-session record: nothing stored on the brush."""
+        notif = bytes.fromhex("03072a422300001a03131705354b009600960002")
+        await self._run_poll(self._make_client_firing_notifications(notif))
+        assert self.last_result[DATA_STORED_SESSIONS] == 0
+
+    @pytest.mark.asyncio
+    async def test_stored_sessions_absent_without_0307_header(self):
+        """No *B# header in this poll → the key stays unset (not 0)."""
+        await self._run_poll(self._make_client_firing_notifications(bytes.fromhex("0303020e461b0100")))
+        assert self.last_result.get(DATA_STORED_SESSIONS) is None
+        assert self.last_result[DATA_BATTERY_VOLTAGE] == 3654
 
     @pytest.mark.asyncio
     async def test_single_record_multi_packet(self):

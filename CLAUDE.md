@@ -240,6 +240,10 @@ Score and per-zone areas are **inline in the reassembled 42-byte `*B#` record** 
 4. Areas look unbalanced despite a high score? Confirm areas come from bytes 23-30, not the pressureRatio bytes 11-15 (the issue #109 bug).
 5. Check 0303/0302 responses: `grep "STATE parsed\|0302 brush-head counters" oclean_ble.log` – both must appear; they are sent via fbb85 (fbb89 gets no answer)
 
-### `b2` byte in 0303 STATE response
+### Bytes 1-2 in 0303 STATE response = battery voltage
 
-**Resolved via APK analysis.** Bytes 1 and 2 of the 0303 STATE response are **not parsed by the official app** – confirmed in `C3367n0.java`. Only byte 0 (status) and byte 3 (capacity/battery) are extracted. The varying byte 2 (0x0f–0x1d) is likely an internal counter and can be safely ignored.
+The official app does **not** read bytes 1-2 of the 0303 STATE response: every handler in APK 4.0.8 (`g/e`, `g/f`, `g/g`, `g/i`) takes only byte 0 (status) and byte 3 (capacity). The logs show that bytes 1-2 are the battery voltage in mV, big-endian: 86 distinct replies across devices rise with byte 3, from 0x0e30 = 3632 mV at 22 % to 0x109a = 4250 mV at 100 %. Parsed as `battery_voltage` (diagnostic, kept only within 2500-4500 mV). Byte 4 is **not** the stored-session count (OCLEANY3P shows 2 while `*B#` reports 3-17).
+
+### Stored sessions = `*B#` record count
+
+The record count in the 0307 `*B#` header is the number of sessions the brush still stores (`stored_sessions`, diagnostic). In the logs it grows across days (14 → 15 → 17) and drops after the app syncs (it sends `0202`). A count of 0 always arrives with the 13-byte last-session record or `0xFF` filler. OCLEANX20/V1a (inline mode) always report 0. Fewer parsed records than the count means the stream timed out, not a wrong count.

@@ -62,6 +62,7 @@ from .const import (
     DATA_AREA_REMIND,
     DATA_BATTERY,
     DATA_BATTERY_UPDATED,
+    DATA_BATTERY_VOLTAGE,
     DATA_BRUSH_HEAD_MAX_DAYS,
     DATA_BRUSH_HEAD_USAGE,
     DATA_HW_REVISION,
@@ -82,6 +83,7 @@ from .const import (
     DATA_LAST_POLL,
     DATA_MODEL_ID,
     DATA_OVER_PRESSURE,
+    DATA_STORED_SESSIONS,
     DATA_SW_VERSION,
     DIS_HW_REV_UUID,
     DIS_MODEL_UUID,
@@ -424,6 +426,8 @@ _PERSISTENT_KEYS = (
     DATA_OVER_PRESSURE,
     DATA_HW_REVISION,
     DATA_SW_VERSION,
+    DATA_BATTERY_VOLTAGE,
+    DATA_STORED_SESSIONS,
 )
 
 # Fields delivered by enrichment notifications (0000/2604) that carry no timestamp.
@@ -1563,6 +1567,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             if len(data) >= 8 and data[2:5] == _T1_MAGIC:
                 payload = data[2:]  # strip 0307 prefix
                 record_count = (payload[3] << 8) | payload[4]
+                # Sessions the brush still holds (it only clears them on 0202).
+                collected[DATA_STORED_SESSIONS] = record_count
                 if record_count > 0:
                     total_expected = record_count * T1_C3352G_RECORD_SIZE
                     inline = bytearray(payload[5:])  # bytes already in this packet (from record byte 0)

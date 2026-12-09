@@ -67,6 +67,12 @@ def _install_ha_stubs() -> None:
 
     const.UnitOfTime = UnitOfTime
 
+    class UnitOfElectricPotential:
+        MILLIVOLT = "mV"
+        VOLT = "V"
+
+    const.UnitOfElectricPotential = UnitOfElectricPotential
+
     class EntityCategory(StrEnum):
         DIAGNOSTIC = "diagnostic"
         CONFIG = "config"
@@ -310,6 +316,7 @@ def _install_ha_stubs() -> None:
         DURATION = "duration"
         TIMESTAMP = "timestamp"
         SIGNAL_STRENGTH = "signal_strength"
+        VOLTAGE = "voltage"
 
     class SensorStateClass(Enum):
         MEASUREMENT = "measurement"
