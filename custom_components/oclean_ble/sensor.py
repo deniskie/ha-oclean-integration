@@ -26,6 +26,7 @@ from .const import (
     CONF_DEVICE_NAME,
     CONF_MAC_ADDRESS,
     DATA_BATTERY,
+    DATA_BATTERY_UPDATED,
     DATA_BRUSH_HEAD_DAYS,
     DATA_BRUSH_HEAD_USAGE,
     DATA_BRUSH_MODE,
@@ -226,7 +227,10 @@ async def async_setup_entry(
     device_name = entry.data.get(CONF_DEVICE_NAME, "Oclean")
 
     entities: list[Any] = [
-        OcleanSensor(coordinator, description, mac, device_name) for description in SENSOR_DESCRIPTIONS
+        (OcleanBatterySensor if description.key == DATA_BATTERY else OcleanSensor)(
+            coordinator, description, mac, device_name
+        )
+        for description in SENSOR_DESCRIPTIONS
     ]
     entities.append(OcleanBrushAreasSensor(coordinator, mac, device_name))
     entities.append(OcleanSchemeSensor(coordinator, mac, device_name))
@@ -288,6 +292,26 @@ class OcleanSensor(OcleanEntity, SensorEntity):
             and data.get(DATA_LAST_BRUSH_TIME) is not None
             and data.get(self.entity_description.key) is None
         )
+
+
+class OcleanBatterySensor(OcleanSensor):
+    """Battery level plus ``last_updated``: when the level was last read from the brush.
+
+    The brush sleeps most of the time and the sensor keeps its last value between
+    polls, so the attribute shows how fresh the number is.
+    """
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self.coordinator.data is None:
+            return None
+        ts = self.coordinator.data.get(DATA_BATTERY_UPDATED)
+        if ts is None:
+            return None
+        try:
+            return {"last_updated": datetime.fromtimestamp(int(ts)).astimezone().isoformat()}
+        except (ValueError, TypeError, OSError):
+            return None
 
 
 class OcleanBrushAreasSensor(OcleanEntity, SensorEntity):

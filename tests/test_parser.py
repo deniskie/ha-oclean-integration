@@ -213,8 +213,12 @@ class TestParseBattery:
     def test_valid_value(self):
         assert parse_battery(bytes([75])) == 75
 
-    def test_zero(self):
-        assert parse_battery(bytes([0])) == 0
+    def test_zero_is_not_a_reading(self):
+        # 0 right after wake-up means "not measured yet" (OCLEANX20), keep the last level
+        assert parse_battery(bytes([0])) is None
+
+    def test_one_percent(self):
+        assert parse_battery(bytes([1])) == 1
 
     def test_full(self):
         assert parse_battery(bytes([100])) == 100

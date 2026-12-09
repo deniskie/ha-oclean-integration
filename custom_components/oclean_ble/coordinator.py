@@ -61,6 +61,7 @@ from .const import (
     CMD_SET_BRUSH_SCHEME_CONT,
     DATA_AREA_REMIND,
     DATA_BATTERY,
+    DATA_BATTERY_UPDATED,
     DATA_BRUSH_HEAD_MAX_DAYS,
     DATA_BRUSH_HEAD_USAGE,
     DATA_HW_REVISION,
@@ -408,6 +409,7 @@ def _in_window(start: _dtime, end: _dtime, now: _dtime) -> bool:
 _PERSISTENT_KEYS = (
     DATA_AREA_REMIND,
     DATA_BATTERY,
+    DATA_BATTERY_UPDATED,
     DATA_BRUSH_HEAD_USAGE,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_DURATION,
@@ -1232,6 +1234,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         self.last_poll_successful = True
         collected[DATA_LAST_POLL] = int(time.time())
+        if DATA_BATTERY in collected:
+            collected[DATA_BATTERY_UPDATED] = collected[DATA_LAST_POLL]
 
         # Count new sessions before _import_new_sessions updates _last_session_ts
         count_threshold = max(self._last_session_ts, self._new_session_baseline_ts)

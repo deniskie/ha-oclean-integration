@@ -110,6 +110,29 @@ class TestPollDeviceSuccess:
 
         assert result[DATA_BATTERY] == 82
         assert coordinator.last_poll_successful is True
+        assert result["battery_updated"] == result["last_poll"]
+
+    @pytest.mark.asyncio
+    async def test_battery_zero_keeps_last_level_and_timestamp(self):
+        """0 on 0x2A19 right after wake-up: last level and its timestamp stay."""
+        coordinator = _make_coordinator()
+        coordinator._store_loaded = True
+        coordinator._last_raw = {DATA_BATTERY: 64, "battery_updated": 1_700_000_000}
+        client = _make_bleak_client(battery_value=0)
+
+        with (
+            patch("custom_components.oclean_ble.coordinator.bluetooth") as bt_mock,
+            patch(
+                "custom_components.oclean_ble.coordinator.establish_connection",
+                new_callable=AsyncMock,
+                return_value=client,
+            ),
+        ):
+            self._patch_bt_with_device(bt_mock)
+            result = await coordinator._poll_device()
+
+        assert result[DATA_BATTERY] == 64
+        assert result["battery_updated"] == 1_700_000_000
 
     @pytest.mark.asyncio
     async def test_time_calibration_sent(self):

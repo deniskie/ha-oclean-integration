@@ -1990,12 +1990,20 @@ def _map_json_brush_data(data: dict[str, Any]) -> dict[str, Any]:
 def parse_battery(data: bytes) -> int | None:
     """Parse battery level from the standard BLE Battery Characteristic.
 
-    Returns battery percentage (0–100) or None if data is invalid.
+    Returns battery percentage (1–100) or None if data is invalid.
+
+    0 means "not measured yet": right after waking up the brush reports 0 on
+    0x2A19 before it has measured the battery (OCLEANX20 fw 0.0.3.9: first
+    read 0x00, next poll 22 %). A brush that is really at 0 % cannot be
+    connected to, so the last known level is kept instead.
     """
     if not data:
         return None
     level = data[0]
-    if 0 <= level <= 100:
+    if level == 0:
+        _LOGGER.debug("Oclean battery value 0 ignored (not measured yet after wake-up)")
+        return None
+    if level <= 100:
         return level
     _LOGGER.warning("Oclean unexpected battery value: %d", level)
     return None
