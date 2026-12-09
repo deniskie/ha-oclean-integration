@@ -16,6 +16,7 @@ from custom_components.oclean_ble.config_flow import (
     _windows_list_to_str,
 )
 from custom_components.oclean_ble.const import (
+    CONF_CLEAR_AFTER_IMPORT,
     CONF_MAC_ADDRESS,
     CONF_POLL_INTERVAL,
     CONF_POLL_WINDOWS,
@@ -211,6 +212,16 @@ class TestPollIntervalGapValidationInFlowSteps:
         else:
             flow.async_create_entry.assert_called_once()
 
+    def test_new_entries_delete_sessions_after_import(self):
+        flow = self._make_flow()
+        asyncio.run(flow.async_step_confirm({CONF_POLL_INTERVAL: 300}))
+        assert flow.async_create_entry.call_args.kwargs["data"][CONF_CLEAR_AFTER_IMPORT] is True
+
+    def test_manual_entries_delete_sessions_after_import(self):
+        flow = self._make_flow()
+        asyncio.run(flow.async_step_manual({CONF_MAC_ADDRESS: "AA:BB:CC:DD:EE:FF", CONF_POLL_INTERVAL: 300}))
+        assert flow.async_create_entry.call_args.kwargs["data"][CONF_CLEAR_AFTER_IMPORT] is True
+
     def test_confirm_stores_integer_not_float(self):
         """NumberSelector returns floats – verify the int() cast stores an int."""
         flow = self._make_flow()
@@ -290,6 +301,25 @@ class TestOcleanOptionsFlow:
         assert data[CONF_POLL_INTERVAL] == 300
         assert data[CONF_POST_BRUSH_COOLDOWN] == 2
         assert data[CONF_POLL_WINDOWS] == ""
+
+    def test_existing_entry_without_key_defaults_off(self):
+        flow = self._make_flow()
+        asyncio.run(flow.async_step_init({CONF_POLL_INTERVAL: 300, CONF_WINDOW_COUNT: 0}))
+        assert flow.async_create_entry.call_args.kwargs["data"][CONF_CLEAR_AFTER_IMPORT] is False
+
+    def test_new_entry_keeps_on_when_field_omitted(self):
+        flow = self._make_flow()
+        flow.config_entry.data[CONF_CLEAR_AFTER_IMPORT] = True
+        asyncio.run(flow.async_step_init({CONF_POLL_INTERVAL: 300, CONF_WINDOW_COUNT: 0}))
+        assert flow.async_create_entry.call_args.kwargs["data"][CONF_CLEAR_AFTER_IMPORT] is True
+
+    def test_option_can_be_turned_off(self):
+        flow = self._make_flow()
+        flow.config_entry.data[CONF_CLEAR_AFTER_IMPORT] = True
+        asyncio.run(
+            flow.async_step_init({CONF_POLL_INTERVAL: 300, CONF_WINDOW_COUNT: 0, CONF_CLEAR_AFTER_IMPORT: False})
+        )
+        assert flow.async_create_entry.call_args.kwargs["data"][CONF_CLEAR_AFTER_IMPORT] is False
 
     def test_init_invalid_poll_interval_shows_error(self):
         flow = self._make_flow()

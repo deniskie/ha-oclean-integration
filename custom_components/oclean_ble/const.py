@@ -54,7 +54,7 @@ CMD_QUERY_STATUS = bytes.fromhex("0303")  # mo5295Q0 – all types
 # stored, not-yet-synced sessions and replies "0202 OK". The app only sends it
 # once while pairing. It must never be part of a poll – sending it before 0307
 # made the brush always report zero records (issue #155). Kept for reference only.
-CMD_CLEAR_RUNNING_DATA = bytes.fromhex("0202")  # DO NOT SEND during polling
+CMD_CLEAR_RUNNING_DATA = bytes.fromhex("0202")  # never in a query sequence; only after import (CONF_CLEAR_AFTER_IMPORT)
 CMD_CALIBRATE_TIME_PREFIX = bytes.fromhex("020E")  # mo5289B Type 0: + 4-byte BE unix timestamp
 # setBindingSuccess(true): 0213 + p(true)=0x02 (APK 4.0.8 g/d.p, f10187r=2). The app
 # sends it on every connection (connect queue item 22); we send it to OCLEANY3PB only.
@@ -106,6 +106,10 @@ CONF_POLL_INTERVAL = "poll_interval"
 CONF_DEVICE_NAME = "device_name"
 CONF_POLL_WINDOWS = "poll_windows"  # str: "HH:MM-HH:MM[, HH:MM-HH:MM, ...]", "" = disabled
 CONF_POST_BRUSH_COOLDOWN = "post_brush_cooldown"  # int hours, 0 = disabled
+# bool: send 0202 (clearRunningDate) after the brush's stored sessions are imported,
+# like the app does after each cloud upload. New entries get True in entry.data;
+# entries created before the option existed have no key and stay off.
+CONF_CLEAR_AFTER_IMPORT = "clear_after_import"
 DIAGRAM_STYLE_ARCH = "arch"  # coverage image: tooth arch
 DIAGRAM_STYLE_RING = "ring"  # coverage image: zone ring with seconds per zone
 
@@ -169,6 +173,7 @@ BLE_ACTION_TOTAL_TIMEOUT = 45
 # The app waits for the brush's "020F...OK" reply before it treats a brush-head
 # reset as done (APK 4.0.8 g/b.java:71-96, error 0x51 on timeout).
 BRUSH_HEAD_RESET_ACK_TIMEOUT = 3.0
+CLEAR_RUNNING_DATA_ACK_TIMEOUT = 3.0  # seconds to wait for the 0202 "OK" reply
 # Range of the Brush Head Lifetime number entity (days).
 BRUSH_HEAD_MAX_DAYS_MIN = 30
 BRUSH_HEAD_MAX_DAYS_MAX = 365

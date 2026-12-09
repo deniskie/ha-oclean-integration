@@ -48,11 +48,13 @@ from .const import (
     BRUSH_HEAD_MAX_DAYS_MAX,
     BRUSH_HEAD_MAX_DAYS_MIN,
     BRUSH_HEAD_RESET_ACK_TIMEOUT,
+    CLEAR_RUNNING_DATA_ACK_TIMEOUT,
     CMD_AREA_REMIND,
     CMD_BRUSH_HEAD_MAX_DAYS,
     CMD_CALIBRATE_TIME_PREFIX,
     CMD_CALIBRATE_TIME_T1_PREFIX,
     CMD_CLEAR_BRUSH_HEAD,
+    CMD_CLEAR_RUNNING_DATA,
     CMD_OVER_PRESSURE,
     CMD_QUERY_DEVICE_SETTINGS,
     CMD_QUERY_RUNNING_DATA_NEXT,
@@ -430,6 +432,10 @@ _PERSISTENT_KEYS = (
     DATA_STORED_SESSIONS,
 )
 
+# Transient key in the per-poll ``collected`` dict (never persisted): True when the
+# *B# stream delivered every record its header announced.
+_STORED_STREAM_COMPLETE = "_stored_stream_complete"
+
 # Fields delivered by enrichment notifications (0000/2604) that carry no timestamp.
 # These arrive AFTER the session-creating notification (5a00/0307) and must be
 # merged back into the session snapshot for correct statistics import.
@@ -543,6 +549,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         update_interval: int,
         poll_windows: str = "",
         post_brush_cooldown_h: int = 0,
+        clear_after_import: bool = False,
     ) -> None:
         super().__init__(
             hass,
@@ -616,6 +623,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         self._post_brush_cooldown_s: int = post_brush_cooldown_h * 3600
         # Unix timestamp until which polls are suppressed after a new session.
         self._cooldown_until: float = 0.0
+        # Send 0202 (clearRunningDate) once the brush's stored sessions are imported.
+        self._clear_after_import: bool = clear_after_import
 
     # ------------------------------------------------------------------
     # DataUpdateCoordinator interface
@@ -764,41 +773,57 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             return
 
         async def _action(client: BleakClient) -> None:
-            ack: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
-
-            def _ack_handler(_sender: Any, raw: bytearray) -> None:
-                data = bytes(raw)
-                self._log.debug("reset brush head notification: %s", data.hex())
-                if data.startswith(CMD_CLEAR_BRUSH_HEAD) and not ack.done():
-                    ack.set_result(data[len(CMD_CLEAR_BRUSH_HEAD) :])
-
-            subscribed_ack: list[str] = []
-            for char_uuid in (READ_NOTIFY_CHAR_UUID, RECEIVE_BRUSH_UUID):
-                try:
-                    await client.start_notify(char_uuid, _ack_handler)
-                    subscribed_ack.append(char_uuid)
-                except Exception:  # noqa: BLE001
-                    pass
-
             try:
-                await client.write_gatt_char(self._protocol.write_char, CMD_CLEAR_BRUSH_HEAD, response=True)
-                if not subscribed_ack:
-                    self._log.warning("brush head reset sent, but no notify channel to confirm it")
-                    return
-                try:
-                    reply = await asyncio.wait_for(ack, BRUSH_HEAD_RESET_ACK_TIMEOUT)
-                except TimeoutError as err:
-                    raise HomeAssistantError("The brush did not confirm the brush head reset") from err
-            finally:
-                for char_uuid in subscribed_ack:
-                    with contextlib.suppress(Exception):
-                        await client.stop_notify(char_uuid)
+                reply = await self._write_and_await_reply(
+                    client, CMD_CLEAR_BRUSH_HEAD, BRUSH_HEAD_RESET_ACK_TIMEOUT, "brush head reset"
+                )
+            except TimeoutError as err:
+                raise HomeAssistantError("The brush did not confirm the brush head reset") from err
+            if reply is None:
+                return
             if reply[-2:] != b"OK":
                 raise HomeAssistantError(f"The brush rejected the brush head reset (reply {reply.hex()})")
             self._log.info("brush head reset confirmed by the brush")
 
         await self._run_ble_action("reset brush head", _action)
         await self._reset_brush_head_counter()
+
+    async def _write_and_await_reply(
+        self, client: BleakClient, cmd: bytes, ack_timeout: float, description: str
+    ) -> bytes | None:
+        """Write *cmd* to write_char and return the reply payload after the *cmd* prefix.
+
+        Listens on fbb86 and fbb90 (the app reads these replies on fbb86, g/b.java).
+        Returns None when no notify characteristic can be subscribed (Air 1 without
+        CCCD): the command is sent, but its reply cannot be seen. Raises TimeoutError
+        when no reply arrives within *ack_timeout* seconds.
+        """
+        ack: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
+
+        def _ack_handler(_sender: Any, raw: bytearray) -> None:
+            data = bytes(raw)
+            self._log.debug("%s notification: %s", description, data.hex())
+            if data.startswith(cmd) and not ack.done():
+                ack.set_result(data[len(cmd) :])
+
+        subscribed_ack: list[str] = []
+        for char_uuid in (READ_NOTIFY_CHAR_UUID, RECEIVE_BRUSH_UUID):
+            try:
+                await client.start_notify(char_uuid, _ack_handler)
+                subscribed_ack.append(char_uuid)
+            except Exception:  # noqa: BLE001
+                pass
+
+        try:
+            await client.write_gatt_char(self._protocol.write_char, cmd, response=True)
+            if not subscribed_ack:
+                self._log.warning("%s sent, but no notify channel to confirm it", description)
+                return None
+            return await asyncio.wait_for(ack, ack_timeout)
+        finally:
+            for char_uuid in subscribed_ack:
+                with contextlib.suppress(Exception):
+                    await client.stop_notify(char_uuid)
 
     async def _reset_brush_head_counter(self) -> None:
         """Reset the software brush-head counter and publish it."""
@@ -1254,6 +1279,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     await client.disconnect()
 
         self.last_poll_successful = True
+        stream_complete = bool(collected.pop(_STORED_STREAM_COMPLETE, False))
         collected[DATA_LAST_POLL] = int(time.time())
         if DATA_BATTERY in collected:
             collected[DATA_BATTERY_UPDATED] = collected[DATA_LAST_POLL]
@@ -1332,7 +1358,64 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # fields survive an HA restart even when no new sessions were imported.
         await self._save_store()
 
+        if self._clear_after_import and await self._clear_stored_sessions(collected, all_sessions, stream_complete):
+            merged[DATA_STORED_SESSIONS] = 0
+            await self._save_store()
+
         return merged
+
+    async def _clear_stored_sessions(
+        self,
+        collected: dict[str, Any],
+        all_sessions: list[dict[str, Any]],
+        stream_complete: bool,
+    ) -> bool:
+        """Send 0202 (clearRunningDate) after the stored sessions are safely imported.
+
+        The app does this after every successful cloud upload (APK 4.0.8
+        OcleanDataService.java:349-369). It runs on a second, short connection,
+        after the statistics import and the store save, and only when:
+
+        * the brush reported stored sessions (*B# header count > 0),
+        * every announced record arrived (a timed-out stream is kept), and
+        * the newest received session is imported (``_last_session_ts``).
+
+        0202 deletes every stored session, so one finished in the few seconds
+        between the two connections would be lost.
+
+        Returns True when the brush confirmed the deletion (or could not confirm
+        it: no notify channel, Air 1). Errors only log: the sessions stay on the
+        brush and the next poll tries again.
+        """
+        stored = int(collected.get(DATA_STORED_SESSIONS) or 0)
+        if stored <= 0:
+            return False
+        if not stream_complete:
+            self._log.info("clear stored sessions: skipped, the brush sent fewer than %d record(s)", stored)
+            return False
+        newest = max((int(s.get(DATA_LAST_BRUSH_TIME) or 0) for s in all_sessions), default=0)
+        if newest > self._last_session_ts:
+            self._log.warning(
+                "clear stored sessions: skipped, newest session %d is not imported (last imported %d)",
+                newest,
+                self._last_session_ts,
+            )
+            return False
+
+        async def _action(client: BleakClient) -> None:
+            reply = await self._write_and_await_reply(
+                client, CMD_CLEAR_RUNNING_DATA, CLEAR_RUNNING_DATA_ACK_TIMEOUT, "clear stored sessions"
+            )
+            if reply is not None and reply[-2:] != b"OK":
+                raise HomeAssistantError(f"The brush rejected 0202 (reply {reply.hex()})")
+
+        try:
+            await self._run_ble_action("clear stored sessions", _action)
+        except (BleakError, HomeAssistantError, TimeoutError) as err:
+            self._log.warning("clear stored sessions: failed, the sessions stay on the brush: %s", err)
+            return False
+        self._log.info("clear stored sessions: the brush deleted %d imported session(s)", stored)
+        return True
 
     async def _setup_and_read(
         self,
@@ -1487,6 +1570,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             raw_secs = uses_raw_area_seconds(_hw)
             gesture_power = has_gesture_power(_hw)
             _log.debug("*B# reassembly complete: parsing %d record(s)", num_records)
+            collected[_STORED_STREAM_COMPLETE] = num_records >= _t1["count"]
             for chunk in records:
                 _accept(
                     parse_fn(

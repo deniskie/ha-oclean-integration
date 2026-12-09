@@ -187,11 +187,13 @@
         "data": {
           "poll_interval": "Abfrageintervall (Sekunden)",
           "post_brush_cooldown": "Cooldown nach dem Putzen (Stunden)",
+          "clear_after_import": "Sitzungen nach dem Import auf der Bürste löschen",
           "window_count": "Anzahl der Zahnputz-Zeitfenster"
         },
         "data_description": {
           "poll_interval": "Wie oft die Zahnbürste per Bluetooth abgefragt werden soll. Minimum: 60 s. 0 = manuell (kein automatisches Polling).",
           "post_brush_cooldown": "Abfragen für diese Anzahl Stunden pausieren, nachdem eine neue Putzsitzung erkannt wurde. 0 = deaktiviert.",
+          "clear_after_import": "Nachdem die Sitzungen in Home Assistant gespeichert sind, werden sie auf der Bürste gelöscht, wie es die Oclean-App nach jedem Sync tut. Ausschalten, wenn du zusätzlich die Oclean-App nutzt: Sie kann diese Sitzungen sonst nicht mehr abrufen.",
           "window_count": "Abfrage auf bestimmte Zeitfenster beschränken (z. B. morgens und abends beim Zähneputzen). 0 = immer abfragen."
         }
       },

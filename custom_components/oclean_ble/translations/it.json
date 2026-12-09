@@ -387,11 +387,13 @@
         "data": {
           "poll_interval": "Intervallo di aggiornamento (secondi)",
           "post_brush_cooldown": "Pausa post-spazzolamento (ore)",
+          "clear_after_import": "Elimina le sessioni dallo spazzolino dopo l'importazione",
           "window_count": "Numero di fasce orarie di spazzolamento"
         },
         "data_description": {
           "poll_interval": "Frequenza con cui interrogare lo spazzolino via Bluetooth. Minimo 60 s. Imposta a 0 per disattivare l'aggiornamento automatico (solo manuale).",
           "post_brush_cooldown": "Sospende l'aggiornamento per questo numero di ore dopo che viene rilevata una nuova sessione di spazzolamento. Imposta a 0 per disattivare.",
+          "clear_after_import": "Dopo che le sessioni sono salvate in Home Assistant, vengono eliminate dallo spazzolino, come fa l'app Oclean dopo ogni sincronizzazione. Disattiva se usi anche l'app Oclean: altrimenti non potrà più recuperare quelle sessioni.",
           "window_count": "Limita l'aggiornamento a specifiche fasce orarie (es. mattina e sera). Imposta a 0 per aggiornare sempre."
         }
       },
