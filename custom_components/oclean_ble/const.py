@@ -1,6 +1,9 @@
 """Constants for the Oclean Toothbrush integration."""
 
 DOMAIN = "oclean_ble"
+
+# Fired once per newly imported brushing session (oldest first).
+EVENT_BRUSH_SESSION = f"{DOMAIN}_brush_session"
 MANUFACTURER = "Oclean"
 
 # Default polling interval in seconds

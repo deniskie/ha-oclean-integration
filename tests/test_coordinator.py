@@ -3651,3 +3651,86 @@ class TestY3PUndatedFirstRecord:
         sessions = self._run([bytes(legacy)], "OCLEANY3P")
         assert len(sessions) == 1
         assert sessions[0][DATA_LAST_BRUSH_SCORE] == 80
+
+
+# ---------------------------------------------------------------------------
+# oclean_ble_brush_session event
+# ---------------------------------------------------------------------------
+
+
+class TestBrushSessionEvent:
+    _NOW = int(time.time())
+
+    def _coord(self, last_event_ts):
+        coord = _make_coordinator()
+        coord._last_event_ts = last_event_ts
+        return coord
+
+    def _fired(self, coord):
+        return [c.args for c in coord.hass.bus.async_fire.call_args_list]
+
+    def test_fires_once_per_new_session_oldest_first(self):
+        coord = self._coord(self._NOW - 1000)
+        sessions = [
+            {DATA_LAST_BRUSH_TIME: self._NOW - 100, DATA_LAST_BRUSH_SCORE: 90, DATA_LAST_BRUSH_DURATION: 130},
+            {DATA_LAST_BRUSH_TIME: self._NOW - 500, DATA_LAST_BRUSH_SCORE: 70},
+            {DATA_LAST_BRUSH_TIME: self._NOW - 2000, DATA_LAST_BRUSH_SCORE: 50},  # already announced
+        ]
+        coord._fire_session_events(sessions, 0)
+
+        fired = self._fired(coord)
+        assert [name for name, _ in fired] == ["oclean_ble_brush_session"] * 2
+        assert [data["unix_ts"] for _, data in fired] == [self._NOW - 500, self._NOW - 100]
+        assert fired[1][1]["score"] == 90
+        assert fired[1][1]["duration"] == 130
+        assert fired[1][1]["mac"] == "AA:BB:CC:DD:EE:FF"
+        assert coord._last_event_ts == self._NOW - 100
+
+    def test_no_repeat_on_next_poll_even_without_statistics_import(self):
+        coord = self._coord(self._NOW - 1000)
+        sessions = [{DATA_LAST_BRUSH_TIME: self._NOW - 100}]
+        coord._fire_session_events(sessions, 0)
+        coord._fire_session_events(sessions, 0)  # _last_session_ts did not advance
+        assert len(self._fired(coord)) == 1
+
+    def test_duplicate_timestamp_fires_once_with_richest_record(self):
+        coord = self._coord(self._NOW - 1000)
+        ts = self._NOW - 100
+        coord._fire_session_events(
+            [{DATA_LAST_BRUSH_TIME: ts}, {DATA_LAST_BRUSH_TIME: ts, DATA_LAST_BRUSH_SCORE: 77}], 0
+        )
+        fired = self._fired(coord)
+        assert len(fired) == 1
+        assert fired[0][1]["score"] == 77
+
+    def test_fresh_install_does_not_replay_history(self):
+        coord = self._coord(None)
+        coord._fire_session_events([{DATA_LAST_BRUSH_TIME: self._NOW - 86400}], 0)
+        assert self._fired(coord) == []
+        # A later poll that reads more old history still fires nothing.
+        coord._fire_session_events([{DATA_LAST_BRUSH_TIME: self._NOW - 3600}], 0)
+        assert self._fired(coord) == []
+        assert coord._last_event_ts >= self._NOW
+
+    @pytest.mark.asyncio
+    async def test_cursor_persisted_and_upgrade_starts_at_last_session_ts(self):
+        coord = _make_coordinator()
+        coord._store.async_load = AsyncMock(return_value={"last_session_ts": self._NOW - 50})
+        await coord._load_store()
+        assert coord._last_event_ts == self._NOW - 50
+
+        saved: dict = {}
+
+        async def _fake_save(data):
+            saved.update(data)
+
+        coord._store.async_save = _fake_save
+        await coord._save_store()
+        assert saved["last_event_ts"] == self._NOW - 50
+
+    @pytest.mark.asyncio
+    async def test_cursor_saved_before_first_poll_stays_fresh_install(self):
+        coord = _make_coordinator()
+        coord._store.async_load = AsyncMock(return_value={"last_session_ts": 0, "last_event_ts": None})
+        await coord._load_store()
+        assert coord._last_event_ts is None
