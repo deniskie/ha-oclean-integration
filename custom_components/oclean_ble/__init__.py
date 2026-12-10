@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .const import (
+    CONF_CLEAR_AFTER_IMPORT,
     CONF_DEVICE_NAME,
     CONF_MAC_ADDRESS,
     CONF_POLL_INTERVAL,
@@ -162,6 +163,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     poll_windows = entry.options.get(CONF_POLL_WINDOWS, "")
     post_brush_cooldown_h = int(entry.options.get(CONF_POST_BRUSH_COOLDOWN, DEFAULT_POST_BRUSH_COOLDOWN))
+    # New entries carry True in entry.data; older ones lack the key and stay off.
+    clear_after_import = bool(
+        entry.options.get(CONF_CLEAR_AFTER_IMPORT, entry.data.get(CONF_CLEAR_AFTER_IMPORT, False))
+    )
 
     _LOGGER.info(
         "Oclean integration v%s starting: mac=%s name=%s (HA %s)",
@@ -171,10 +176,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         HA_VERSION,
     )
     _LOGGER.debug(
-        "Oclean config: poll_interval=%s poll_windows=%r post_brush_cooldown_h=%d",
+        "Oclean config: poll_interval=%s poll_windows=%r post_brush_cooldown_h=%d clear_after_import=%s",
         f"{poll_interval}s" if poll_interval > 0 else "manual (disabled)",
         poll_windows or "(none)",
         post_brush_cooldown_h,
+        clear_after_import,
     )
 
     coordinator = OcleanCoordinator(
@@ -184,6 +190,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         poll_interval,
         poll_windows=poll_windows,
         post_brush_cooldown_h=post_brush_cooldown_h,
+        clear_after_import=clear_after_import,
     )
 
     # Register coordinator and set up platforms *before* the first poll so that

@@ -184,11 +184,13 @@
         "data": {
           "poll_interval": "Intervalo de sondeo (segundos)",
           "post_brush_cooldown": "Tiempo de espera tras cepillado (horas)",
+          "clear_after_import": "Borrar las sesiones del cepillo tras importarlas",
           "window_count": "Número de ventanas horarias de cepillado"
         },
         "data_description": {
           "poll_interval": "Con qué frecuencia sondear el cepillo por Bluetooth. Mínimo 60 s. 0 = manual (sin sondeo automático).",
           "post_brush_cooldown": "Detener el sondeo durante estas horas tras detectar un nuevo cepillado. 0 para desactivar.",
+          "clear_after_import": "Una vez guardadas en Home Assistant, las sesiones se borran del cepillo, como hace la app Oclean tras cada sincronización. Desactívalo si también usas la app Oclean: ya no podrá obtener esas sesiones.",
           "window_count": "Restringir el sondeo a ventanas horarias concretas (ej. mañana y noche). 0 para sondear siempre."
         }
       },

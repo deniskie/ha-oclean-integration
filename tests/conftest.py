@@ -191,6 +191,15 @@ def _install_ha_stubs() -> None:
     sel.TextSelector = TextSelector
     sel.TimeSelector = TimeSelector
 
+    class BooleanSelector:
+        def __init__(self, config=None):
+            pass
+
+        def __call__(self, value):
+            return value
+
+    sel.BooleanSelector = BooleanSelector
+
     # ---- homeassistant.helpers.update_coordinator ----
     uc = _stub("homeassistant.helpers.update_coordinator")
 

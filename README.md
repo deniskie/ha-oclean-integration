@@ -148,7 +148,7 @@ The pictures follow the light or dark mode of your browser or device, not the Ho
 | MAC Address | `_mac_address` | Bluetooth MAC address | ✅ |
 | Last Poll | `_last_poll` | Time of the last successful poll | ✅ |
 | Battery Voltage | `_battery_voltage` | Battery voltage in mV, from the status reply (about 3.6 V when low, 4.2 V when full) | ✅ |
-| Stored Sessions | `_stored_sessions` | Sessions still stored on the brush. The official app clears them after each sync; this integration does not, so the number grows until the app syncs | ✅ |
+| Stored Sessions | `_stored_sessions` | Sessions still stored on the brush. With [Delete sessions on the brush after import](#configuration) on, this drops to 0 after each import; otherwise it grows until the Oclean app syncs | ✅ |
 | Signal strength | `_signal_strength` | Bluetooth RSSI from HA's Bluetooth stack – available between polls; `by_scanner` lists each adapter/proxy | ✅ |
 | Gesture | `_gesture` | Raw gesture code (0–3) – meaning unknown, **disabled by default** | ⚠️ |
 
@@ -184,6 +184,7 @@ All options are under **Settings → Devices & Services → Oclean → Configure
 | Poll interval | 300 s | 60–86400 s, or `0` for [manual polling only](#manual-polling) |
 | Poll windows | none | Up to 3 time windows (e.g. morning and evening); outside them the brush is not polled |
 | Post-brush cooldown | 0 h (off) | After a new session, pause polling for this many hours |
+| Delete sessions on the brush after import | on for new setups, off for setups made before this option existed | After the sessions are imported, delete them from the brush, as the Oclean app does after each sync. This keeps the brush's memory from filling up. **Turn it off if you also use the Oclean app**: the app can no longer fetch sessions that were deleted. Nothing is deleted if a session was not imported or the transfer was incomplete |
 
 ### Manual polling
 

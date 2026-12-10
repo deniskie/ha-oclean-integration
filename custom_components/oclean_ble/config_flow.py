@@ -14,6 +14,7 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_CLEAR_AFTER_IMPORT,
     CONF_DEVICE_NAME,
     CONF_MAC_ADDRESS,
     CONF_POLL_INTERVAL,
@@ -113,6 +114,7 @@ class OcleanConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignor
                         CONF_MAC_ADDRESS: self._mac,
                         CONF_DEVICE_NAME: self._name,
                         CONF_POLL_INTERVAL: poll_interval,
+                        CONF_CLEAR_AFTER_IMPORT: True,
                     },
                 )
 
@@ -172,6 +174,7 @@ class OcleanConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignor
                         CONF_MAC_ADDRESS: mac,
                         CONF_DEVICE_NAME: self._name,
                         CONF_POLL_INTERVAL: poll_interval,
+                        CONF_CLEAR_AFTER_IMPORT: True,
                     },
                 )
 
@@ -217,6 +220,7 @@ class OcleanConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignor
                             CONF_MAC_ADDRESS: mac,
                             CONF_DEVICE_NAME: user_input.get(CONF_DEVICE_NAME, "Oclean"),
                             CONF_POLL_INTERVAL: poll_interval,
+                            CONF_CLEAR_AFTER_IMPORT: True,
                         },
                     )
 
@@ -263,6 +267,7 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
     def __init__(self) -> None:
         self._poll_interval: int = DEFAULT_POLL_INTERVAL
         self._cooldown: int = DEFAULT_POST_BRUSH_COOLDOWN
+        self._clear_after_import: bool = False
         self._window_count: int = 0
         # Windows parsed from the current config – used to pre-fill each window step.
         self._existing_windows: list[tuple[str, str]] = []
@@ -273,6 +278,11 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
     # Step 1 – global settings + window count
     # ------------------------------------------------------------------
 
+    def _current_clear(self) -> bool:
+        """Current "delete sessions after import" setting; entries without the key are off."""
+        entry = self.config_entry
+        return bool(entry.options.get(CONF_CLEAR_AFTER_IMPORT, entry.data.get(CONF_CLEAR_AFTER_IMPORT, False)))
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -281,6 +291,7 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
                 errors[CONF_POLL_INTERVAL] = err
             else:
                 self._cooldown = int(user_input.get(CONF_POST_BRUSH_COOLDOWN, DEFAULT_POST_BRUSH_COOLDOWN))
+                self._clear_after_import = bool(user_input.get(CONF_CLEAR_AFTER_IMPORT, self._current_clear()))
                 self._window_count = int(user_input.get(CONF_WINDOW_COUNT, 0))
                 self._collected_windows = []
                 if self._window_count > 0:
@@ -290,6 +301,7 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
                     data={
                         CONF_POLL_INTERVAL: self._poll_interval,
                         CONF_POST_BRUSH_COOLDOWN: self._cooldown,
+                        CONF_CLEAR_AFTER_IMPORT: self._clear_after_import,
                         CONF_POLL_WINDOWS: "",
                     },
                 )
@@ -299,6 +311,7 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
             self.config_entry.data.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
         )
         current_cooldown = int(self.config_entry.options.get(CONF_POST_BRUSH_COOLDOWN, DEFAULT_POST_BRUSH_COOLDOWN))
+        current_clear = self._current_clear()
         self._existing_windows = _parse_windows_list(self.config_entry.options.get(CONF_POLL_WINDOWS, ""))
         current_count = len(self._existing_windows)
 
@@ -325,6 +338,7 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
                             mode=selector.NumberSelectorMode.BOX,
                         )
                     ),
+                    vol.Optional(CONF_CLEAR_AFTER_IMPORT, default=current_clear): selector.BooleanSelector(),
                     vol.Optional(CONF_WINDOW_COUNT, default=current_count): selector.NumberSelector(
                         selector.NumberSelectorConfig(min=0, max=3, step=1, mode=selector.NumberSelectorMode.BOX)
                     ),
@@ -365,6 +379,7 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
                     data={
                         CONF_POLL_INTERVAL: self._poll_interval,
                         CONF_POST_BRUSH_COOLDOWN: self._cooldown,
+                        CONF_CLEAR_AFTER_IMPORT: self._clear_after_import,
                         CONF_POLL_WINDOWS: _windows_list_to_str(self._collected_windows),
                     },
                 )
