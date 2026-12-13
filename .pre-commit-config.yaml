@@ -10,10 +10,11 @@ repos:
   - repo: local
     hooks:
       # Mirror the CI type check (tests.yaml) so mypy errors surface locally,
-      # not only after pushing. Uses the project's installed mypy (requirements-test.txt).
+      # not only after pushing. Uses .venv/bin/mypy (scripts/setup-venv.sh) when
+      # present, otherwise mypy from PATH.
       - id: mypy
         name: mypy (custom_components/oclean_ble)
-        entry: mypy custom_components/oclean_ble/ --ignore-missing-imports
+        entry: sh -c 'm=.venv/bin/mypy; [ -x "$m" ] || m=mypy; exec "$m" custom_components/oclean_ble/ --ignore-missing-imports'
         language: system
         types: [python]
         pass_filenames: false

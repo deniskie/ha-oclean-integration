@@ -4,10 +4,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
+### Set up / repair the dev venv
+```bash
+scripts/setup-venv.sh          # optional: scripts/setup-venv.sh python3.12
+```
+Creates `.venv` and installs `requirements-test.txt`. A venv stores absolute
+paths, so it breaks when the repo is renamed or moved (this repo was once
+`ha-integration`) or Homebrew drops its Python; the script detects that and
+rebuilds it. Use `.venv/bin/pytest` / `.venv/bin/ruff`; there is no global
+pytest/ruff.
+
 ### Run all tests
 ```bash
-pip install -r requirements-test.txt
-pytest
+.venv/bin/pytest
 ```
 
 ### Lint and format (always include tests/)
@@ -70,6 +79,7 @@ BLE Device
 |------|------|
 | `coordinator.py` | `OcleanCoordinator` – BLE polling, session pagination, HA long-term statistics import, stale-data persistence |
 | `parser.py` | Pure functions: BLE byte payload → dict. Strategy registry `_PARSERS` keyed on 2-byte response prefix. Two binary record formats (simple 18-byte and extended 32-byte). |
+| `reassembly.py` | Buffer state for multi-packet replies: `T1StreamAssembler` (0307 `*B#` stream, per-characteristic routing #172), `SettingsFrameAssembler` ('#'-framed 0302), `select_t1_parser()` (record parser per model / first record bytes). No parsing or merging — that stays in `coordinator._make_notification_handler`. |
 | `protocol.py` | `DeviceProtocol` dataclass – per-family capability profile: `notify_chars`, `query_commands`, `supports_pagination`, `write_char`. `protocol_for_model()` maps DIS model-IDs to profiles. |
 | `models.py` | `OcleanDeviceData` dataclass – typed snapshot returned by the coordinator. Field names match `DATA_*` string constants from `const.py` so sensors look up values via `getattr`. |
 | `const.py` | All GATT UUIDs, BLE command bytes, response type markers, `DATA_*` / `SENSOR_*` key constants, `SCHEME_NAMES` lookup, `TOOTH_AREA_NAMES` tuple |

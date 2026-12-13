@@ -814,7 +814,7 @@ def _f32(value: float) -> float:
     return struct.unpack("f", struct.pack("f", value))[0]
 
 
-def _a1_level_offset(levels: str, p0: int) -> int:
+def _a1_level_offset(levels: str, p0: int) -> int:  # noqa: C901 – 1:1 port of APK og/b.java, kept branch-for-branch
     """Offset ``k`` from og/b.java c(): plan gear levels vs. light-pressure share p0."""
     has1, has2, has3 = "1" in levels, "2" in levels, "3" in levels
     k = 0

@@ -1,0 +1,178 @@
+"""Multi-packet reassembly for BLE notifications.
+
+Two reply formats span several notifications:
+
+* The 0307 ``*B#`` session stream (TYPE1 and Air 1): a header packet with the
+  record count and the first record bytes, then raw continuation packets until
+  every record has arrived (APK ``w/b``).
+* The ``'#'``-framed 0302 settings reply (every APK handler, ``w/a.java``):
+  first packet ``0302 '#' LL`` + data, continuation packets ``0302`` + data,
+  ``LL - 2`` data bytes in total.
+
+The classes here only hold buffer state. Parsing the finished buffers and
+merging the results stays in the coordinator.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from .const import RESP_DEVICE_SETTINGS
+from .parser import (
+    T1_C3352G_RECORD_SIZE,
+    parse_a1_record,
+    parse_t1_c3352g_record,
+    parse_t1_c3385w0_record,
+    parse_y3p_stream_record,
+    split_t1_records,
+)
+from .protocol import A1_RECORD_MODELS
+
+RecordParser = Callable[..., dict[str, Any]]
+
+# Magic header bytes of the *B# multi-packet format (after the 0307 prefix).
+T1_MAGIC = b"\x2a\x42\x23"  # '*B#'
+
+
+def is_t1_header(data: bytes) -> bool:
+    """Return True for a 0307 *B# header packet."""
+    return len(data) >= 8 and data[:2] == b"\x03\x07" and data[2:5] == T1_MAGIC
+
+
+def select_t1_parser(model_id: str | None, first_record: bytes) -> tuple[RecordParser | None, str]:
+    """Pick the record parser for a *B# page from the model and its first bytes.
+
+    *first_record* starts at record byte 0 (year byte for OCLEANY3/Y3M,
+    0x00 for the OCLEANY3P stream layout). Returns ``(None, name)`` when the
+    layout can only be decided from the first dated record at flush time,
+    see :func:`resolve_undated_parser`.
+    """
+    model = str(model_id or "")
+    if model_id in A1_RECORD_MODELS:
+        # Air 1 family: own record layout (APK g/f mode 1, issue #162).
+        return parse_a1_record, "A1"
+    if model.startswith("OCLEANY3P") and first_record[:6] == bytes(6):
+        # OCLEANY3P firmware can keep an undated placeholder entry (date bytes
+        # 0-5 all zero) and, the history being circular, put it first. Its zero
+        # byte 0 says nothing about the page layout.
+        return None, "Y3P (decided by first dated record)"
+    if first_record[:1] == b"\x00":
+        return parse_y3p_stream_record, "Y3P-stream"
+    if model.startswith("OCLEANY3P"):
+        return parse_t1_c3352g_record, "C3352g (Y3P)"
+    return parse_t1_c3385w0_record, "C3385w0 (Y3M/Y3)"
+
+
+def resolve_undated_parser(records: list[bytes]) -> RecordParser:
+    """Decide the OCLEANY3P layout from the first dated record (year byte set → C3352g)."""
+    first_dated = next((r for r in records if any(r[:6])), None)
+    if first_dated is not None and first_dated[0] == 0x00:
+        return parse_y3p_stream_record
+    return parse_t1_c3352g_record
+
+
+class T1StreamAssembler:
+    """Buffer for one 0307 *B# record stream.
+
+    Only packets from the characteristic that delivered the header belong to
+    the stream (issue #172, APK g/e.java ``uuid.compareTo(this.B)``).
+    """
+
+    def __init__(self) -> None:
+        self.in_progress = False
+        self.buf = bytearray()
+        self.expected = 0
+        self.count = 0
+        self.src: str | None = None
+        self.allow_short = True
+        self.parse_fn: RecordParser | None = parse_t1_c3385w0_record
+
+    def start(
+        self,
+        inline: bytes,
+        count: int,
+        src: str | None,
+        allow_short: bool,
+        parse_fn: RecordParser | None,
+    ) -> None:
+        """Begin a stream from a header with *count* records and *inline* bytes."""
+        self.buf = bytearray(inline)
+        self.expected = count * T1_C3352G_RECORD_SIZE
+        self.count = count
+        self.src = src
+        self.allow_short = allow_short
+        self.parse_fn = parse_fn
+        self.in_progress = True
+
+    def owns(self, src: str | None) -> bool:
+        """Return True when a packet from *src* is continuation data of the active stream."""
+        from_other_char = src is not None and self.src is not None and src != self.src
+        return self.in_progress and not from_other_char
+
+    def abort(self) -> None:
+        """Drop the active stream (a new header restarts the reassembly, APK ``w/b.e()``)."""
+        self.in_progress = False
+        self.buf = bytearray()
+
+    def extend(self, data: bytes) -> None:
+        self.buf.extend(data)
+
+    def records(self) -> list[bytes]:
+        """Complete records in the buffer; an incomplete trailing fragment is dropped."""
+        return split_t1_records(bytes(self.buf), allow_short=self.allow_short)
+
+    def is_complete(self) -> bool:
+        """All bytes or all records arrived.
+
+        Short records (issue #154) make the stream shorter than count × 42, so
+        the record count is checked as well.
+        """
+        return len(self.buf) >= self.expected or len(self.records()) >= self.count
+
+    def take(self) -> tuple[list[bytes], RecordParser | None, int]:
+        """Return ``(records, parse_fn, announced_count)`` and reset the buffer."""
+        records = self.records()
+        parse_fn, count = self.parse_fn, self.count
+        self.in_progress = False
+        self.buf = bytearray()
+        self.expected = 0
+        self.parse_fn = parse_t1_c3385w0_record
+        return records, parse_fn, count
+
+
+class SettingsFrameAssembler:
+    """Buffer for the '#'-framed 0302 settings reply."""
+
+    def __init__(self) -> None:
+        self.in_progress = False
+        self.buf = bytearray()
+        self.expected = 0
+
+    def feed(self, data: bytes) -> tuple[bool, bytes | None]:
+        """Feed one notification.
+
+        Returns ``(consumed, frame)``: *consumed* is False when the packet is
+        not part of a '#' frame and must be dispatched normally; *frame* is the
+        finished data once all bytes arrived.
+        """
+        if data[:2] != RESP_DEVICE_SETTINGS:
+            return False, None
+        if self.in_progress:
+            self.buf.extend(data[2:])
+        elif len(data) >= 4 and data[2] == 0x23 and data[3] >= 4:
+            self.buf = bytearray(data[4:])
+            self.expected = data[3] - 2
+            self.in_progress = True
+        else:
+            return False, None
+        if len(self.buf) >= self.expected:
+            return True, self.take()
+        return True, None
+
+    def take(self) -> bytes:
+        """Return the buffered data (complete or partial) and reset."""
+        buf = bytes(self.buf)
+        self.in_progress = False
+        self.buf = bytearray()
+        return buf
