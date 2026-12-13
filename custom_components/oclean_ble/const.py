@@ -244,6 +244,13 @@ DATA_CHARGING = "charging"
 STATE_BYTE0_CHARGING = 0x01
 STATE_BYTE0_NOT_CHARGING = 0x02
 STATE_BYTE0_DOCKED_FULL = 0x03
+
+# Models whose 0307 reply is always count 0 plus the OLDEST stored session, so
+# every poll shows the same session until the store is cleared. With the
+# clear-after-import option on, 0202 clears it once it is imported. Only the
+# X Ultra 20; the X Pro 20 (OCLEANX20) and the first X Ultra (OCLEANV1a) answer
+# the same way but are not verified with 0202.
+INLINE_STORE_CLEAR_MODELS = frozenset({"OCLEANV20"})
 BATTERY_VOLTAGE_MIN_MV = 2500  # plausibility window for a single Li-ion cell
 BATTERY_VOLTAGE_MAX_MV = 4500
 # Sessions stored on the brush: record count from the 0307 *B# header. The brush

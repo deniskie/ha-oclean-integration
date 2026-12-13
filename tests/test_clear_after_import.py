@@ -9,6 +9,7 @@ import pytest
 from custom_components.oclean_ble.const import (
     CMD_CLEAR_RUNNING_DATA,
     DATA_LAST_BRUSH_TIME,
+    DATA_MODEL_ID,
     DATA_STORED_SESSIONS,
     WRITE_CHAR_UUID,
 )
@@ -146,3 +147,54 @@ async def test_unreachable_brush_only_logs():
     coord._run_ble_action = AsyncMock(side_effect=BleakError("gone"))
     ok = await coord._clear_stored_sessions({DATA_STORED_SESSIONS: 1}, [{DATA_LAST_BRUSH_TIME: 2000}], True)
     assert ok is False
+
+
+# ---------------------------------------------------------------------------
+# X Ultra 20 (OCLEANV20): count=0 inline record
+# ---------------------------------------------------------------------------
+# The 0307 reply is always count 0 plus the OLDEST session still stored, so
+# without 0202 every poll shows that same session. It is cleared once it is
+# imported, like the *B# sessions of the other models.
+
+
+def _v20_coord(model: str = "OCLEANV20"):
+    coord = _clearing(model)
+    coord._last_session_ts = 2000
+    coord._last_raw[DATA_MODEL_ID] = model
+    coord._run_ble_action = _run_action_with_mock_client
+    coord._write_and_await_reply = AsyncMock(return_value=b"OK")
+    return coord
+
+
+def _inline(ts: int = 2000) -> tuple[dict, list]:
+    return {DATA_STORED_SESSIONS: 0, DATA_LAST_BRUSH_TIME: ts}, [{DATA_LAST_BRUSH_TIME: ts}]
+
+
+async def test_v20_inline_record_cleared_after_import():
+    coord = _v20_coord()
+    collected, sessions = _inline()
+    assert await coord._clear_stored_sessions(collected, sessions, True) is True
+    assert coord._write_and_await_reply.call_args.args[1] == CMD_CLEAR_RUNNING_DATA
+
+
+async def test_v20_inline_record_kept_when_not_imported():
+    coord = _v20_coord()
+    coord._run_ble_action = _fail_if_called
+    collected, sessions = _inline(ts=2001)
+    assert await coord._clear_stored_sessions(collected, sessions, True) is False
+
+
+async def test_v20_without_inline_record_not_cleared():
+    coord = _v20_coord()
+    coord._run_ble_action = _fail_if_called
+    assert await coord._clear_stored_sessions({DATA_STORED_SESSIONS: 0}, [], True) is False
+
+
+@pytest.mark.parametrize("model", ["OCLEANX20", "OCLEANV1a", "OCLEANY3P"])
+async def test_other_models_inline_record_not_cleared(model):
+    """The X Pro 20 and the first X Ultra are not cleared (not verified on them);
+    count-0 replies of the 42-byte-record models never are."""
+    coord = _v20_coord(model)
+    coord._run_ble_action = _fail_if_called
+    collected, sessions = _inline()
+    assert await coord._clear_stored_sessions(collected, sessions, True) is False
