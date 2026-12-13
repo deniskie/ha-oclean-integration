@@ -14,17 +14,29 @@ venv="$repo/.venv"
 python="${1:-${PYTHON:-python3}}"
 
 healthy() {
-  # The interpreter must run, and pip's shebang must point into THIS venv
-  # (a stale shebang means the venv was created at another path).
+  # The interpreter must run, and pip's launcher must point into THIS venv
+  # (a stale path means the venv was created elsewhere). pip writes either
+  # "#!<venv>/bin/python" or, for long paths and paths with spaces, a
+  # "#!/bin/sh" line followed by an exec line that names <venv>/bin/python.
   "$venv/bin/python" -c "import sys" 2>/dev/null || return 1
-  local shebang
-  shebang="$(head -n 1 "$venv/bin/pip" 2>/dev/null || true)"
-  [[ "$shebang" == "#!$venv/bin/python"* ]]
+  head -n 2 "$venv/bin/pip" 2>/dev/null | grep -qF "$venv/bin/python"
 }
+
+version_of() { "$1" -c 'import sys; print(*sys.version_info[:3], sep=".")' 2>/dev/null; }
 
 if [[ -d "$venv" ]] && ! healthy; then
   echo "setup-venv: $venv is broken or was created elsewhere – rebuilding"
   rm -rf "$venv"
+fi
+
+# An explicitly requested interpreter replaces a venv built with another version.
+if [[ -d "$venv" && ( $# -gt 0 || -n "${PYTHON:-}" ) ]]; then
+  want="$(version_of "$python")" || { echo "setup-venv: $python not found" >&2; exit 1; }
+  have="$(version_of "$venv/bin/python")"
+  if [[ "$want" != "$have" ]]; then
+    echo "setup-venv: $venv uses Python $have, requested $want – rebuilding"
+    rm -rf "$venv"
+  fi
 fi
 
 if [[ ! -d "$venv" ]]; then

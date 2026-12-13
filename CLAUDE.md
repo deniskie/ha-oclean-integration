@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Set up / repair the dev venv
 ```bash
-scripts/setup-venv.sh          # optional: scripts/setup-venv.sh python3.12
+scripts/setup-venv.sh          # optional: scripts/setup-venv.sh python3.12 (rebuilds on a version mismatch)
 ```
 Creates `.venv` and installs `requirements-test.txt`. A venv stores absolute
 paths, so it breaks when the repo is renamed or moved (this repo was once
@@ -21,21 +21,21 @@ pytest/ruff.
 
 ### Lint and format (always include tests/)
 ```bash
-ruff check custom_components/ tests/
-ruff format --check custom_components/ tests/
+.venv/bin/ruff check custom_components/ tests/
+.venv/bin/ruff format --check custom_components/ tests/
 ```
 CI runs both over the whole tree. The pre-commit hook only sees *staged*
 files, so a change that leaves another file unformatted still passes locally.
 
 ### Run a single test file
 ```bash
-pytest tests/test_parser.py
+.venv/bin/pytest tests/test_parser.py
 ```
 
 ### Run a single test class or function
 ```bash
-pytest tests/test_parser.py::TestParseInfoT1Response
-pytest tests/test_parser.py::TestParseBattery::test_valid_value
+.venv/bin/pytest tests/test_parser.py::TestParseInfoT1Response
+.venv/bin/pytest tests/test_parser.py::TestParseBattery::test_valid_value
 ```
 
 No build step is needed – this is a pure Python Home Assistant custom integration installed by copying `custom_components/oclean_ble/` into an HA config directory.
