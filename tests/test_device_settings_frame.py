@@ -100,3 +100,23 @@ def test_coordinator_a1a_reply_sets_switches():
     assert collected[DATA_AREA_REMIND] is True
     assert collected[DATA_OVER_PRESSURE] is True
     assert DATA_BATTERY not in collected
+
+
+def test_new_header_restarts_unfinished_frame():
+    # The first reply lost its continuation packet; the next reply must not be
+    # appended to the old buffer (that shifts every offset).
+    handler, _flush, collected = _handler()
+    handler(None, bytearray(Y3PB_PACKETS[0]))
+    for p in Y3PB_PACKETS:
+        handler(None, bytearray(p))
+    assert collected[DATA_BRUSH_HEAD_USAGE] == 95
+    assert collected[DATA_BRUSH_HEAD_DAYS] == 70
+
+
+def test_continuation_starting_with_hash_is_not_a_new_header():
+    # Data byte 0x23 followed by a length that differs from the frame's own
+    # length is plain continuation data.
+    handler, _flush, collected = _handler()
+    handler(None, bytearray(Y3PB_PACKETS[0]))
+    handler(None, bytearray(bytes.fromhex("03022305") + Y3PB_SECOND[4:]))
+    assert DATA_BRUSH_HEAD_USAGE in collected  # frame completed, not restarted

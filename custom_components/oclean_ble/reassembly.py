@@ -158,9 +158,13 @@ class SettingsFrameAssembler:
         """
         if data[:2] != RESP_DEVICE_SETTINGS:
             return False, None
-        if self.in_progress:
+        is_header = len(data) >= 4 and data[2] == 0x23 and data[3] >= 4
+        # A header with this frame's own length while a frame is open means the
+        # previous reply lost a packet: start over instead of appending to it.
+        # Other lengths are continuation data that happens to start with '#'.
+        if self.in_progress and not (is_header and data[3] - 2 == self.expected):
             self.buf.extend(data[2:])
-        elif len(data) >= 4 and data[2] == 0x23 and data[3] >= 4:
+        elif is_header:
             self.buf = bytearray(data[4:])
             self.expected = data[3] - 2
             self.in_progress = True

@@ -23,6 +23,7 @@ from custom_components.oclean_ble.const import (
     DATA_LAST_BRUSH_DURATION,
     DATA_LAST_BRUSH_TIME,
     DATA_MODEL_ID,
+    DATA_STORED_SESSIONS,
     READ_NOTIFY_CHAR_UUID,
     RECEIVE_BRUSH_UUID,
 )
@@ -206,3 +207,12 @@ async def test_scheme_without_ack_still_sends_continuation():
     client, writes = _scheme_client(None)
     await _run_scheme(coord, client)
     assert [w[:2] for w in writes] == [CMD_SET_BRUSH_SCHEME, CMD_SET_BRUSH_SCHEME_CONT]
+
+
+def test_magic_without_0307_prefix_does_not_start_stream():
+    coord = _make_coordinator()
+    collected: dict = {DATA_MODEL_ID: "OCLEANY3PD"}
+    handler, _flush = coord._make_notification_handler(collected, [], set(), asyncio.Event())
+    # 0303 reply whose bytes 2-4 happen to read '*B#'
+    handler(_Char(RECEIVE_BRUSH_UUID), bytearray(bytes.fromhex("03032a4223000500")))
+    assert DATA_STORED_SESSIONS not in collected
