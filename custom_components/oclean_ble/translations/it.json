@@ -171,6 +171,15 @@
       },
       "over_pressure": {
         "name": "Avviso pressione eccessiva"
+      },
+      "brush_pause": {
+        "name": "Pausa spazzolamento"
+      },
+      "raise_wake": {
+        "name": "Solleva per attivare"
+      },
+      "wake_up_mode": {
+        "name": "Modalità di risveglio"
       }
     },
     "number": {

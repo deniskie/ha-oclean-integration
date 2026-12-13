@@ -114,6 +114,9 @@ Entity IDs follow `<platform>.<device_name>_<suffix>`; `<device_name>` is the na
 | Brush Scheme | select | `_brush_scheme` | Sets the brushing programme on the brush; includes your [custom programmes](#custom-brushing-programmes). Only offered for explicitly supported models | ⚠️ |
 | Area Reminder | switch | `_area_reminder` | Zone-change reminder on the brush; state read back from the brush where supported | ⚠️ |
 | Over-Pressure Alert | switch | `_over_pressure_alert` | Over-pressure alert on the brush; state read back from the brush where supported | ⚠️ |
+| Brush Pause | switch | `_brush_pause` | App setting "Toothbrush paused"; read back from the brush. X Pro Elite (`OCLEANY3P`/`Y3PD`/`Y3X`), X Pro Digital (`OCLEANY3PB`) only | ⚠️ |
+| Lift to Wake | switch | `_lift_to_wake` | App setting "Lift toothbrush to wake up"; read back from the brush. Same models as Brush Pause | ⚠️ |
+| Wake-up Mode | switch | `_wake_up_mode` | App setting "Wake-up mode"; read back from the brush. Models above plus Oclean X / X Pro (`OCLEANY3*`), R3L, Z1 and the Air 1 family (`OCLEANA1`-`A1d`) | ⚠️ |
 | Brush Head Lifetime | number | `_brush_head_lifetime` | Brush-head lifetime stored on the brush, in **minutes of brushing** (not days); read back from the brush where it reports a plausible value. Not available on the Air 1 family, whose app has no such setting | ⚠️ |
 | Reset Brush Head | button | `_reset_brush_head` | Resets the brush-head counter on the brush; HA resets its own counter only after the brush confirms (as in the app) | ⚠️ |
 | Sync Time | button | `_sync_time` | Sets the brush clock to HA's time (also done on every poll) | ✅ |

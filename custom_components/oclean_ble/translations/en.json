@@ -71,6 +71,15 @@
       },
       "over_pressure": {
         "name": "Over-Pressure Alert"
+      },
+      "brush_pause": {
+        "name": "Brush Pause"
+      },
+      "raise_wake": {
+        "name": "Lift to Wake"
+      },
+      "wake_up_mode": {
+        "name": "Wake-up Mode"
       }
     },
     "number": {

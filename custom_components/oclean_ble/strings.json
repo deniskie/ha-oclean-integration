@@ -68,6 +68,15 @@
     "switch": {
       "area_remind": {
         "name": "Area Reminder"
+      },
+      "brush_pause": {
+        "name": "Brush Pause"
+      },
+      "raise_wake": {
+        "name": "Lift to Wake"
+      },
+      "wake_up_mode": {
+        "name": "Wake-up Mode"
       }
     },
     "number": {

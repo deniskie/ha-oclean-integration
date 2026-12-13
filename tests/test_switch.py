@@ -175,4 +175,10 @@ class TestRetiredSwitchCleanup:
 
         removed = {c.args[0] for c in registry.async_remove.call_args_list}
         assert removed == {f"switch.{mac}_remind_switch", f"switch.{mac}_running_switch"}
-        assert {e.entity_description.key for e in added} == {"area_remind", "over_pressure"}
+        assert {e.entity_description.key for e in added} == {
+            "area_remind",
+            "over_pressure",
+            "brush_pause",
+            "raise_wake",
+            "wake_up_mode",
+        }

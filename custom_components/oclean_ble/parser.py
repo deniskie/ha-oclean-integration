@@ -24,6 +24,7 @@ from .const import (
     DATA_BRUSH_HEAD_MAX_MINUTES,
     DATA_BRUSH_HEAD_USAGE,
     DATA_BRUSH_MODE,
+    DATA_BRUSH_PAUSE,
     DATA_CHARGING,
     DATA_LAST_BRUSH_AREAS,
     DATA_LAST_BRUSH_COVERAGE,
@@ -40,6 +41,8 @@ from .const import (
     DATA_LAST_BRUSH_TIME,
     DATA_LAST_BRUSH_ZONE_LEVELS,
     DATA_OVER_PRESSURE,
+    DATA_RAISE_WAKE,
+    DATA_WAKE_UP_MODE,
     RESP_BRUSH_AREAS_T1,
     RESP_BRUSH_AREAS_Y3P,
     RESP_DEVICE_INFO,
@@ -58,6 +61,7 @@ from .const import (
     STATE_BYTE0_DOCKED_FULL,
     STATE_BYTE0_NOT_CHARGING,
     TOOTH_AREA_NAMES,
+    WAKE_UP_MODE_OFF,
     ZONE_LEVEL_COVERED,
     ZONE_LEVEL_NONE,
     ZONE_LEVEL_SHORT,
@@ -1524,8 +1528,13 @@ def parse_device_settings_frame(data: bytes) -> dict[str, Any]:
     """
     _LOGGER.debug("Oclean 0302 settings frame: %s  len=%d", data.hex(), len(data))
     result: dict[str, Any] = {}
+    if len(data) > 2:
+        result[DATA_BRUSH_PAUSE] = data[1] != 0
+        result[DATA_RAISE_WAKE] = data[2] != 0
     if len(data) > 11:
         result[DATA_BRUSH_MODE] = data[11]
+    if len(data) > 12:
+        result[DATA_WAKE_UP_MODE] = data[12] != WAKE_UP_MODE_OFF
     if len(data) > 23:
         result[DATA_OVER_PRESSURE] = data[22] != 0
         result[DATA_AREA_REMIND] = data[23] != 0
