@@ -1174,12 +1174,37 @@ def parse_y3p_stream_record(
         return {}
 
 
+#: X Ultra 20 record: 51 header bytes, then one force sample per 2 s brushed.
+#: The record is cut at 182 bytes, which only says "262 s or more".
+_X20_RECORD_HEAD_LEN = 51
+_X20_RECORD_MAX_LEN = 182
+
+
+def _x20_brushed_s(record_len: int, scheduled_s: int) -> int | None:
+    """Brushed seconds from an X Ultra 20 family record length, or None.
+
+    length = min(182, brushed / 2 + 51); all four real payloads (#37, #81)
+    fit it. A capped or empty record gives None. The result never exceeds the
+    programme length, which the brushed time equals when the programme ran
+    to its end.
+    """
+    if not _X20_RECORD_HEAD_LEN < record_len < _X20_RECORD_MAX_LEN:
+        return None
+    brushed_s = (record_len - _X20_RECORD_HEAD_LEN) * 2
+    return min(brushed_s, scheduled_s) if scheduled_s > 0 else brushed_s
+
+
 def _parse_t1_ocleanx20_inline(payload: bytes) -> dict[str, Any]:
     """Parse OCLEANX20 extended-offset inline 0307 payload.
 
-    session_count==0 AND year_byte==0: 4-byte extended header at bytes 5–8 shifts
-    the session record to offset 9. Byte 8 is unconfirmed (observed 0x8d).
-    Confirmed via debug logs 2026-03-09 (issue #37).
+    session_count==0 AND year_byte==0: bytes 5-6 are the stream length and bytes
+    7-8 the length of the variable-length session record, so the record data
+    starts at offset 9.
+    Confirmed via debug logs 2026-03-09 (issue #37) and OCLEANV1a logs (#81).
+
+    The brushed time is cut off, but the record length gives it back: the brush
+    stores a force sample every 2 s after a 51-byte head, so brushed time =
+    (length - 51) * 2 (to within 1 s), see ``_x20_brushed_s``.
     """
     if len(payload) < 18:
         return {}
@@ -1190,20 +1215,24 @@ def _parse_t1_ocleanx20_inline(payload: bytes) -> dict[str, Any]:
             DATA_LAST_BRUSH_TIME: timestamp_s,
             DATA_LAST_BRUSH_PNUM: int(payload[15]),
         }
-        # Bytes 16-17 are record bytes 7-8: the SCHEDULED programme length (see
-        # _real_duration_s). The real-duration bytes 9-10 are cut off in this
-        # inline form, so no DATA_LAST_BRUSH_DURATION is reported. Observed on
-        # OCLEANV1a: a session saved 112 s after it started reported 200 s, the
-        # length of the selected programme.
+        # Bytes 16-17 are the SCHEDULED programme length. The brushed-time bytes
+        # that follow are cut off in this inline form; the duration comes from the
+        # record length instead. Observed on OCLEANV1a: a session saved 112 s after
+        # it started reported 200 s (the programme) and record length 91 (80 s).
         scheduled_s = (payload[16] << 8) | payload[17]
         if scheduled_s > 0:
             result[DATA_LAST_BRUSH_DURATION_SCHEDULED] = scheduled_s
+        record_len = (payload[7] << 8) | payload[8]
+        brushed_s = _x20_brushed_s(record_len, scheduled_s)
+        if brushed_s is not None:
+            result[DATA_LAST_BRUSH_DURATION] = brushed_s
         _LOGGER.debug(
-            "Oclean 0307 extended-offset inline: ts=%d pNum=%d scheduled=%s s byte8=0x%02x (raw: %s)",
+            "Oclean 0307 extended-offset inline: ts=%d pNum=%d scheduled=%s s record_len=%d brushed=%s s (raw: %s)",
             timestamp_s,
             result[DATA_LAST_BRUSH_PNUM],
             result.get(DATA_LAST_BRUSH_DURATION_SCHEDULED, "n/a"),
-            payload[8],
+            record_len,
+            result.get(DATA_LAST_BRUSH_DURATION, "n/a"),
             payload.hex(),
         )
         return result

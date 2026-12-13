@@ -247,3 +247,7 @@ The official app does **not** read bytes 1-2 of the 0303 STATE response: every h
 ### Stored sessions = `*B#` record count
 
 The record count in the 0307 `*B#` header is the number of sessions the brush still stores (`stored_sessions`, diagnostic). In the logs it grows across days (14 → 15 → 17) and drops after the app syncs (it sends `0202`). A count of 0 always arrives with the 13-byte last-session record or `0xFF` filler. OCLEANX20/V1a (inline mode) always report 0. Fewer parsed records than the count means the stream timed out, not a wrong count.
+
+### X Ultra 20 family inline 0307 (OCLEANX20 / OCLEANV1a / OCLEANV20)
+
+Framing: `*B#` + count u16 + stream length u16, then length-prefixed records (record bytes 0-1 = length, 2-7 date, 8 mode, 9-10 programme, 11-12 brushed). The firmware never streams them: the reply is always count 0 + the first 11 bytes of the **oldest** session since the store was last cleared. The brushed time is cut off, but the record length gives it: `length = min(182, brushed/2 + 51)` → `_x20_brushed_s`. A length ≥ 182 only says ≥ 262 s → no duration. Checked against all four real payloads (#37, #81): 141→180 s (programme 180), 111→120 (120), 91→80 (200), 76→50 (120).

@@ -510,13 +510,15 @@ class TestDataPersistence:
 
     @pytest.mark.asyncio
     async def test_stale_duration_cleared_on_new_inline_session_without_duration(self):
-        """OCLEANX20/V1a inline 0307 carries only the scheduled length: the previous
-        session's real duration must not stay next to the new timestamp."""
+        """An OCLEANX20/V1a inline 0307 whose record length is capped (>= 182 bytes,
+        i.e. only "262 s or more") carries no brushed time: the previous session's
+        real duration must not stay next to the new timestamp."""
         coordinator = _make_coordinator()
         coordinator._store_loaded = True
         coordinator._last_raw = {DATA_LAST_BRUSH_TIME: 1, DATA_LAST_BRUSH_DURATION: 95}
-        # Real OCLEANX20 payload: 2026-03-09 07:57:38, pNum 3, scheduled 180 s.
-        notif = bytes.fromhex("03072a422300000000008d1a03090739260300b4")
+        # Real OCLEANX20 payload (2026-03-09 07:57:38, pNum 3, scheduled 180 s) with
+        # the record length at bytes 9-10 set to the 182-byte cap.
+        notif = bytes.fromhex("03072a42230000000000b61a03090739260300b4")
 
         client = _make_bleak_client(battery_value=41)
 

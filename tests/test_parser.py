@@ -985,9 +985,10 @@ class TestParseNotificationInfoT1Routing:
         assert dt.minute == 57
         assert dt.second == 38
         assert result["last_brush_pnum"] == 3
-        # bytes 16-17 are the scheduled programme length; the real duration is cut off
+        # bytes 16-17 are the scheduled programme length; the brushed time comes
+        # from the record length at bytes 7-8 (0x8d = 141 → 180 s)
+        assert result["last_brush_duration"] == 180
         assert result["last_brush_duration_scheduled"] == 180
-        assert "last_brush_duration" not in result
 
     def test_0307_ocleany3p_session_count_gt0_year_byte_0_still_deferred(self):
         """OCLEANY3P: session_count>0 + year_byte=0 → deferred push, return {}."""
@@ -2298,7 +2299,36 @@ class TestParseT1OcleanX20Inline:
         assert "last_brush_time" in result
         assert result["last_brush_pnum"] == 3
         assert result.get("last_brush_duration_scheduled") == 180
+        # Bytes 7-8 = record length 0x8d = 141 → (141 - 51) * 2 = 180 s brushed.
+        assert result["last_brush_duration"] == 180
+
+    def test_duration_from_record_length_real_v1a(self):
+        """Real OCLEANV1a payload (issue #81): record length 0x5b = 91 → 80 s of a 200 s programme."""
+        payload = bytes.fromhex("2a422300000000005b1a0319100d2e0300c8")
+        result = _parse_t1_ocleanx20_inline(payload)
+        assert result["last_brush_duration"] == 80
+        assert result["last_brush_duration_scheduled"] == 200
+
+    @pytest.mark.parametrize("record_len", [182, 183, 0x01FF])
+    def test_capped_record_length_gives_no_duration(self, record_len):
+        """The record is cut at 182 bytes: that only says 262 s or more."""
+        payload = bytearray.fromhex("2a422300000000008d1a03090739260300b4")
+        payload[7:9] = record_len.to_bytes(2, "big")
+        result = _parse_t1_ocleanx20_inline(bytes(payload))
         assert "last_brush_duration" not in result
+        assert result["last_brush_duration_scheduled"] == 180
+
+    @pytest.mark.parametrize("record_len", [0, 51])
+    def test_record_length_without_brushing_gives_no_duration(self, record_len):
+        payload = bytearray.fromhex("2a422300000000008d1a03090739260300b4")
+        payload[7:9] = record_len.to_bytes(2, "big")
+        assert "last_brush_duration" not in _parse_t1_ocleanx20_inline(bytes(payload))
+
+    def test_duration_capped_at_programme_length(self):
+        """Brushed time never exceeds the programme: 141 → 180 s, programme 120 s → 120 s."""
+        payload = bytearray.fromhex("2a422300000000008d1a03090739260300b4")
+        payload[16:18] = (120).to_bytes(2, "big")
+        assert _parse_t1_ocleanx20_inline(bytes(payload))["last_brush_duration"] == 120
 
     def test_zero_duration_not_stored(self):
         """duration==0 must not appear in the result dict."""
@@ -2343,24 +2373,25 @@ class TestParseNotificationInfoT1OcleanV1aRouting:
         [
             (
                 "03072a422300000000006f1a0410162516010078",
-                (2026, 4, 16, 22, 37, 22),
+                (2026, 4, 16, 22, 37, 22, 120),
             ),
             (
                 "03072a422300000000004c1a040f172920010078",
-                (2026, 4, 15, 23, 41, 32),
+                (2026, 4, 15, 23, 41, 32, 50),
             ),
         ],
     )
     def test_real_ocleanv1a_inline_payloads_parse_core_fields_only(
-        self, raw_hex: str, expected: tuple[int, int, int, int, int, int]
+        self, raw_hex: str, expected: tuple[int, int, int, int, int, int, int]
     ):
         raw = bytes.fromhex(raw_hex)
         result = parse_notification(raw)
 
-        assert result["last_brush_time"] == _expected_t1_ts(*expected)
+        assert result["last_brush_time"] == _expected_t1_ts(*expected[:6])
         assert result["last_brush_pnum"] == 1
         assert result["last_brush_duration_scheduled"] == 120
-        assert "last_brush_duration" not in result
+        # Brushed time from the record length (bytes 7-8): (len - 51) * 2.
+        assert result["last_brush_duration"] == expected[6]
 
         assert "last_brush_score" not in result
         assert "last_brush_areas" not in result
