@@ -129,7 +129,6 @@ from .protocol import (
     uses_raw_area_seconds,
 )
 from .reassembly import (
-    T1_MAGIC,
     SettingsFrameAssembler,
     T1StreamAssembler,
     is_t1_header,
@@ -1645,7 +1644,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             # --- *B# multi-packet header (0307 + *B# magic + count) ---
             # For count > 0 parse_notification returned {} (deferred): the
             # reassembly handles the data.
-            if len(data) >= 8 and data[2:5] == T1_MAGIC:
+            if is_t1_header(data):
                 _start_stream(data, src, parsed)
                 return
             _accept(parsed)
