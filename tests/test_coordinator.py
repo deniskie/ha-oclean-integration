@@ -2718,7 +2718,7 @@ class TestPollReceiveBrushFallback:
 
 
 # ---------------------------------------------------------------------------
-# async_set_area_remind / async_set_brush_head_max_days
+# async_set_area_remind / async_set_brush_head_max_minutes
 # ---------------------------------------------------------------------------
 
 
@@ -2775,8 +2775,8 @@ class TestStandaloneWrites:
 
     @pytest.mark.asyncio
     async def test_set_brush_head_max_days_writes_correct_command(self):
-        """async_set_brush_head_max_days must write CMD_BRUSH_HEAD_MAX_DAYS + 2-byte big-endian days."""
-        from custom_components.oclean_ble.const import CMD_BRUSH_HEAD_MAX_DAYS
+        """async_set_brush_head_max_minutes must write CMD_BRUSH_HEAD_MAX + 2-byte big-endian days."""
+        from custom_components.oclean_ble.const import CMD_BRUSH_HEAD_MAX
 
         coord = _make_coordinator()
         client = _make_bleak_client()
@@ -2792,11 +2792,11 @@ class TestStandaloneWrites:
             patch.object(coord, "_save_store", new_callable=AsyncMock),
         ):
             bt_mock.async_last_service_info.return_value = _make_service_info()
-            await coord.async_set_brush_head_max_days(90)
+            await coord.async_set_brush_head_max_minutes(90)
 
         cmd_bytes = client.write_gatt_char.call_args[0][1]
-        assert cmd_bytes == CMD_BRUSH_HEAD_MAX_DAYS + (90).to_bytes(2, "big")
-        assert coord.brush_head_max_days == 90
+        assert cmd_bytes == CMD_BRUSH_HEAD_MAX + (90).to_bytes(2, "big")
+        assert coord.brush_head_max_minutes == 90
 
     @pytest.mark.asyncio
     async def test_write_standalone_subscribes_notify_chars_before_write(self):

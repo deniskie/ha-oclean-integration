@@ -70,7 +70,7 @@
     },
     "number": {
       "brush_head_max_days": {
-        "name": "Vida máx. del cabezal"
+        "name": "Límite del cabezal (minutos de cepillado)"
       }
     },
     "sensor": {

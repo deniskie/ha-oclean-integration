@@ -36,7 +36,7 @@ class DeviceProtocol:
         supports_pagination: True if the device supports 0309 session pagination
                              (Type-0 / Oclean X Pro family only).
         write_char:          GATT characteristic UUID used for one-off write commands
-                             (area_remind, brush_head_max_days, reset_brush_head,
+                             (area_remind, brush_head_max, reset_brush_head,
                              time calibration).  Type-0 and Type-Z1 use fbb85;
                              Type-1 uses fbb89.
         uses_t1_calibration: True if time calibration uses the 0201 + 8-byte datetime

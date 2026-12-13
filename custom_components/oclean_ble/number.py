@@ -9,8 +9,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
-    BRUSH_HEAD_MAX_DAYS_MAX,
-    BRUSH_HEAD_MAX_DAYS_MIN,
+    BRUSH_HEAD_MAX_MINUTES_MAX,
+    BRUSH_HEAD_MAX_MINUTES_MIN,
     CONF_DEVICE_NAME,
     CONF_MAC_ADDRESS,
     DOMAIN,
@@ -28,10 +28,10 @@ NUMBER_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
         key="brush_head_max_days",
         name="Brush Head Lifetime",
         icon="mdi:toothbrush",
-        native_min_value=BRUSH_HEAD_MAX_DAYS_MIN,
-        native_max_value=BRUSH_HEAD_MAX_DAYS_MAX,
+        native_min_value=BRUSH_HEAD_MAX_MINUTES_MIN,
+        native_max_value=BRUSH_HEAD_MAX_MINUTES_MAX,
         native_step=1,
-        native_unit_of_measurement=UnitOfTime.DAYS,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
         mode=NumberMode.BOX,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
@@ -79,10 +79,10 @@ class OcleanNumber(OcleanEntity, NumberEntity):
     @property
     def native_value(self) -> int | None:
         if self.entity_description.key == "brush_head_max_days":
-            v = self.coordinator.brush_head_max_days
+            v = self.coordinator.brush_head_max_minutes
             return int(v) if v is not None else None
         return None
 
     async def async_set_native_value(self, value: float) -> None:
         if self.entity_description.key == "brush_head_max_days":
-            await self.coordinator.async_set_brush_head_max_days(int(value))
+            await self.coordinator.async_set_brush_head_max_minutes(int(value))

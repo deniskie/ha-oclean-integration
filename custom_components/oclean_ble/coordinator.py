@@ -45,12 +45,12 @@ from .const import (
     BLE_SUBSCRIBE_FIRST_TIMEOUT,
     BLE_SUBSCRIBE_RETRY_TIMEOUT,
     BLE_WRITE_TIMEOUT,
-    BRUSH_HEAD_MAX_DAYS_MAX,
-    BRUSH_HEAD_MAX_DAYS_MIN,
+    BRUSH_HEAD_MAX_MINUTES_MAX,
+    BRUSH_HEAD_MAX_MINUTES_MIN,
     BRUSH_HEAD_RESET_ACK_TIMEOUT,
     CLEAR_RUNNING_DATA_ACK_TIMEOUT,
     CMD_AREA_REMIND,
-    CMD_BRUSH_HEAD_MAX_DAYS,
+    CMD_BRUSH_HEAD_MAX,
     CMD_CALIBRATE_TIME_PREFIX,
     CMD_CALIBRATE_TIME_T1_PREFIX,
     CMD_CLEAR_BRUSH_HEAD,
@@ -65,7 +65,7 @@ from .const import (
     DATA_BATTERY,
     DATA_BATTERY_UPDATED,
     DATA_BATTERY_VOLTAGE,
-    DATA_BRUSH_HEAD_MAX_DAYS,
+    DATA_BRUSH_HEAD_MAX_MINUTES,
     DATA_BRUSH_HEAD_USAGE,
     DATA_HW_REVISION,
     DATA_LAST_BRUSH_AREAS,
@@ -590,7 +590,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # User-controlled device settings (write-only; state persisted locally).
         self._area_remind: bool | None = None
         self._over_pressure: bool | None = None
-        self._brush_head_max_days: int | None = None
+        self._brush_head_max_minutes: int | None = None
         # Today's total brushing time for the Duration Rating (APK daily timeLongRatio).
         self._daily_brush_date: str | None = None
         self._daily_brush_seconds: int = 0
@@ -836,24 +836,23 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         """Take write-entity states reported by the brush's 0302 settings frame.
 
         Area reminder and over-pressure come from data bytes 22/23 (issue #154).
-        headMaxTimeLong (bytes 25-26) is the value 0217 writes; its unit is not
-        stated in the APK, so it is only taken when it fits the number entity's
-        day range – anything else is logged and ignored.
+        headMaxTimeLong (bytes 25-26) is the value 0217 writes, in minutes of
+        brushing; 0 (no limit reported) is logged and ignored.
         """
         if DATA_AREA_REMIND in collected:
             self._area_remind = collected.pop(DATA_AREA_REMIND)
         if DATA_OVER_PRESSURE in collected:
             self._over_pressure = collected.pop(DATA_OVER_PRESSURE)
-        if DATA_BRUSH_HEAD_MAX_DAYS in collected:
-            raw = collected.pop(DATA_BRUSH_HEAD_MAX_DAYS)
-            if BRUSH_HEAD_MAX_DAYS_MIN <= raw <= BRUSH_HEAD_MAX_DAYS_MAX:
-                self._brush_head_max_days = raw
+        if DATA_BRUSH_HEAD_MAX_MINUTES in collected:
+            raw = collected.pop(DATA_BRUSH_HEAD_MAX_MINUTES)
+            if BRUSH_HEAD_MAX_MINUTES_MIN <= raw <= BRUSH_HEAD_MAX_MINUTES_MAX:
+                self._brush_head_max_minutes = raw
             else:
                 self._log.debug(
                     "0302 headMaxTimeLong=%d outside %d-%d, ignored",
                     raw,
-                    BRUSH_HEAD_MAX_DAYS_MIN,
-                    BRUSH_HEAD_MAX_DAYS_MAX,
+                    BRUSH_HEAD_MAX_MINUTES_MIN,
+                    BRUSH_HEAD_MAX_MINUTES_MAX,
                 )
 
     async def async_sync_time(self) -> None:
@@ -889,9 +888,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         return self._over_pressure
 
     @property
-    def brush_head_max_days(self) -> int | None:
+    def brush_head_max_minutes(self) -> int | None:
         """Return the last-written brush-head max-lifetime in days, or None if never set."""
-        return self._brush_head_max_days
+        return self._brush_head_max_minutes
 
     async def async_set_area_remind(self, enabled: bool) -> None:
         """Connect and write CMD_AREA_REMIND (020D) to the device.
@@ -925,23 +924,24 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         self._over_pressure = enabled
         await self._save_store()
 
-    async def async_set_brush_head_max_days(self, days: int) -> None:
-        """Connect and write CMD_BRUSH_HEAD_MAX_DAYS (0217) to the device.
+    async def async_set_brush_head_max_minutes(self, minutes: int) -> None:
+        """Connect and write CMD_BRUSH_HEAD_MAX (0217) to the device.
 
-        Called by the Brush Head Max Lifetime number entity.  State is persisted
-        so the number shows the correct value after HA restarts.
+        The limit counts minutes of brushing. Called by the brush-head limit
+        number entity. State is persisted so the number shows the correct value
+        after HA restarts.
         """
         if self._protocol.brush_head_max_little_endian:
-            cmd = CMD_BRUSH_HEAD_MAX_DAYS + days.to_bytes(2, "little")
+            cmd = CMD_BRUSH_HEAD_MAX + minutes.to_bytes(2, "little")
         else:
-            cmd = CMD_BRUSH_HEAD_MAX_DAYS + days.to_bytes(2, "big")
+            cmd = CMD_BRUSH_HEAD_MAX + minutes.to_bytes(2, "big")
 
         async def _action(client: BleakClient) -> None:
             await self._write_standalone(client, cmd)
-            self._log.info("brush head max days set to %d", days)
+            self._log.info("brush head limit set to %d min of brushing", minutes)
 
-        await self._run_ble_action("brush head max days write", _action)
-        self._brush_head_max_days = days
+        await self._run_ble_action("brush head limit write", _action)
+        self._brush_head_max_minutes = minutes
         await self._save_store()
 
     @property
@@ -1149,7 +1149,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 self._new_session_baseline_ts = fallback or int(time.time())
             self._area_remind = stored.get("area_remind")
             self._over_pressure = stored.get("over_pressure")
-            self._brush_head_max_days = stored.get("brush_head_max_days")
+            self._brush_head_max_minutes = stored.get("brush_head_max_days")
             self._daily_brush_date = stored.get("daily_brush_date")
             self._daily_brush_seconds = stored.get("daily_brush_seconds", 0)
             self._brush_head_sw_count = stored.get("brush_head_sw_count", 0)
@@ -1211,7 +1211,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 "last_session_ts": self._last_session_ts,
                 "area_remind": self._area_remind,
                 "over_pressure": self._over_pressure,
-                "brush_head_max_days": self._brush_head_max_days,
+                "brush_head_max_days": self._brush_head_max_minutes,
                 "daily_brush_date": self._daily_brush_date,
                 "daily_brush_seconds": self._daily_brush_seconds,
                 "brush_head_sw_count": self._brush_head_sw_count,

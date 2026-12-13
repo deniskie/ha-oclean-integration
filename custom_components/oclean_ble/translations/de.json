@@ -70,7 +70,7 @@
     },
     "number": {
       "brush_head_max_days": {
-        "name": "Max. Bürstenkopf-Laufzeit"
+        "name": "Bürstenkopf-Limit (Putzminuten)"
       }
     },
     "sensor": {
