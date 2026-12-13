@@ -60,6 +60,11 @@
         "name": "Programa de cepillado"
       }
     },
+    "binary_sensor": {
+      "charging": {
+        "name": "Cargando"
+      }
+    },
     "switch": {
       "area_remind": {
         "name": "Recordatorio de zonas"

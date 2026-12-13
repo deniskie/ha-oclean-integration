@@ -476,13 +476,16 @@ def _install_ha_stubs() -> None:
 
     class BinarySensorDeviceClass(Enum):
         RUNNING = "running"
+        BATTERY_CHARGING = "battery_charging"
 
     class BinarySensorEntityDescription:
-        def __init__(self, *, key, name="", device_class=None, icon=None):
+        def __init__(self, *, key, name="", device_class=None, icon=None, translation_key=None, entity_category=None):
             self.key = key
             self.name = name
             self.device_class = device_class
             self.icon = icon
+            self.translation_key = translation_key
+            self.entity_category = entity_category
 
     class BinarySensorEntity:
         pass

@@ -102,6 +102,7 @@ Entity IDs follow `<platform>.<device_name>_<suffix>`; `<device_name>` is the na
 | Name | Suffix | What it shows | Unit | Status |
 |------|--------|---------------|------|--------|
 | Battery | `_battery` | Battery level | % | ✅ |
+| Charging | `_charging` | On while the brush sits on the charger (binary sensor). Updated at each poll, not live | – | ✅ |
 | Head Sessions | `_head_sessions` | Sessions since the last brush-head reset (read from the brush) | – | ⚠️ |
 | Head Age | `_head_age` | Days since the last brush-head reset (read from the brush) | d | ⚠️ |
 | Mode | `_mode` | Programme currently set on the brush (not the last session's) | – | ⚠️ |

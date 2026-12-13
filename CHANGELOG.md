@@ -1,5 +1,20 @@
 # Changelog
 
+## [v1.7.0b1] – 2026-12-13 (beta)
+
+### New
+
+- **Charging sensor.** A new binary sensor *Charging* is on while the brush sits on its charger. The brush reports this in its status reply; the official app receives it too but never shows it. Confirmed on an Oclean X (`OCLEANY3M`). It updates at every poll, not live. If a poll gets no status reply, it shows unknown instead of an old state.
+- **Delete sessions on the brush after import (#204).** The official app deletes the sessions stored on the brush after every sync; the integration never did, so the brush's memory kept filling up. The new option *Delete sessions on the brush after import* does the same as the app, but only after the sessions are imported into the statistics, only when every stored session arrived and the newest one is imported. If anything fails, the sessions stay on the brush. The option is on for new installations and off for existing ones (turn it on under *Configure*).
+- **Event `oclean_ble_brush_session` for every new brushing session (#202).** Fired once per newly imported session, oldest first, with `device_id`, `mac`, `device_name`, `timestamp`/`unix_ts`, `duration`, `duration_scheduled`, `score`, `coverage` and `pnum`. Sessions brushed while Home Assistant was offline arrive with their real time. Brushing history from before the update is not replayed.
+- **Diagnostic sensors *Battery Voltage* and *Stored Sessions* (#203).** The battery voltage in mV comes from the brush's status reply; *Stored Sessions* is the number of sessions the brush still holds.
+
+### Fixes
+
+- **Battery no longer drops to 0 % after the brush wakes up (#201).** Right after waking up, some brushes report 0 % before they have measured the battery. 0 is now ignored and the last known level stays. The battery sensor has a new `last_updated` attribute with the time of the last real reading.
+- **Brushing duration for short session records (#199).** When the brush sends only the short form of the last session, the integration reported the programme length (e.g. 150 s) instead of the time actually brushed. It now reports the brushed time; where the record has none, the programme length goes only to the scheduled duration.
+- **Oclean X Pro Elite (`OCLEANY3P`): wrong year or missing programme for a whole session page (#200).** An undated placeholder entry at the start of a page made the integration read the whole page in the older record layout. The layout is now chosen from the first dated record.
+
 ## [v1.6.0] – 2026-12-07
 
 ### New

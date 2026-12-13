@@ -87,7 +87,8 @@ class TestReal0303StateResponse:
 
     def test_only_battery_keys_present(self):
         result = parse_notification(self.RAW_BATTERY_29)
-        assert set(result.keys()) == {"battery", "battery_voltage"}
+        assert set(result.keys()) == {"battery", "battery_voltage", "charging"}
+        assert result["charging"] is False  # byte 0 = 0x02: off the charger
 
     def test_battery_is_int(self):
         result = parse_notification(self.RAW_BATTERY_29)
