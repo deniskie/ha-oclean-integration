@@ -69,8 +69,9 @@ def test_real_duration_helper(scheduled, valid, expected):
 
 def test_y3p_layout_also_reports_valid_duration():
     """Real OCLEANY3P record (issue #49 comment12): bytes 7-8 = 120 is the
-    programme, bytes 9-10 = 11 the real run. Score 1 fits 11 s, not 120 s —
-    in the issue #137 buffer the score tracks bytes 9-10 throughout."""
+    programme, bytes 9-10 = 11 the real run. Its score byte 1 (a voided
+    session) fits 11 s, not 120 s — in the issue #137 buffer the score tracks
+    bytes 9-10 throughout."""
     from custom_components.oclean_ble.parser import parse_t1_c3352g_record
 
     record = bytes.fromhex("1a03120d2109000078000b6400000000000f001d38010e0f0d261001000d0100000100ffffffffffffff")
@@ -86,7 +87,8 @@ def test_y3p_layout_also_reports_valid_duration():
 )
 def test_issue_137_device_buffer_rows(scheduled, valid, score):
     """Rows from the 32-session OCLEANY3M buffer in issue #137. Bytes 7-8 are
-    constant per pNum; bytes 9-10 vary per session and the score follows them."""
+    constant per pNum; bytes 9-10 vary per session and the score follows them.
+    Score 1 (the 8 s row) is a session the firmware voided, so no score."""
     record = bytearray(REC_FULL_306S)
     record[7:9] = scheduled.to_bytes(2, "big")
     record[9:11] = valid.to_bytes(2, "big")
@@ -96,7 +98,7 @@ def test_issue_137_device_buffer_rows(scheduled, valid, score):
 
     assert result[DATA_LAST_BRUSH_DURATION] == valid
     assert result[DATA_LAST_BRUSH_DURATION_SCHEDULED] == scheduled
-    assert result[DATA_LAST_BRUSH_SCORE] == score
+    assert result.get(DATA_LAST_BRUSH_SCORE) == (None if score == 1 else score)
 
 
 def test_extended_record_not_switched_to_valid_duration():

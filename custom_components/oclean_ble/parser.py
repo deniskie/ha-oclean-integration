@@ -547,6 +547,17 @@ def _parse_info_response(payload: bytes) -> dict[str, Any]:
     return {}
 
 
+def _is_real_score(score: int) -> bool:
+    """Return True for a record score byte (33) that holds a real score.
+
+    0xFF means no score. 1 marks a session the firmware voided (too short or
+    brushed mostly without motion): both very short sessions in our data, 11 s
+    (#49) and 8 s (#137), carry score 1, the next longer one (26 s) 47. Neither
+    is shown as a score.
+    """
+    return 1 < score <= 100
+
+
 def _real_duration_s(scheduled_s: int, valid_s: int) -> int | None:
     """Return the real brushing seconds from a session record's duration pair.
 
@@ -630,7 +641,7 @@ def _parse_m18f_record(record: bytes) -> dict[str, Any]:
 
         # Score at byte 33 (0xFF = no data)
         score = record[33]
-        if 0 < score <= 100:
+        if _is_real_score(score):
             result[DATA_LAST_BRUSH_SCORE] = score
 
         # pressureRatio: bytes 11-15 are time-distribution percentages (sum ≈ 100)
@@ -763,7 +774,7 @@ def parse_t1_c3385w0_record(
             result[DATA_LAST_BRUSH_DURATION_SCHEDULED] = scheduled_s
 
         score = record[33]
-        if 0 < score <= 100:
+        if _is_real_score(score):
             result[DATA_LAST_BRUSH_SCORE] = score
 
         # Coverage norm intentionally keeps the scheduled length (APK formula).
@@ -1055,7 +1066,7 @@ def parse_t1_c3352g_record(
 
         # Score at byte 33 (confirmed APK: C3352g_fallback.java r57=byte[33])
         score = record[33]
-        if 0 < score <= 100:
+        if _is_real_score(score):
             result[DATA_LAST_BRUSH_SCORE] = score
 
         # Coverage norm intentionally keeps the scheduled length (unchanged
@@ -1155,7 +1166,7 @@ def parse_y3p_stream_record(
             result[DATA_LAST_BRUSH_DURATION_SCHEDULED] = scheduled_s
 
         score = record[33]
-        if 0 < score <= 100:
+        if _is_real_score(score):
             result[DATA_LAST_BRUSH_SCORE] = score
 
         # Coverage norm intentionally keeps the scheduled length.
