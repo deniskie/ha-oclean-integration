@@ -878,6 +878,13 @@ class TestParseM18fRecord:
         result = _parse_m18f_record(record)
         assert "last_brush_score" not in result
 
+    def test_score_1_voided_session_not_stored(self):
+        # Score 1 = session voided by the firmware (too short or mostly
+        # without motion), not a real score.
+        record = _make_m18f_record(score=1)
+        result = _parse_m18f_record(record)
+        assert "last_brush_score" not in result
+
     def test_score_0_not_stored(self):
         record = _make_m18f_record(score=0)
         result = _parse_m18f_record(record)
@@ -1713,6 +1720,13 @@ class TestParseT1C3352gRecord:
         result = parse_t1_c3352g_record(record)
         assert "last_brush_score" not in result
 
+    def test_score_1_voided_session_not_stored(self):
+        # Score 1 = session voided by the firmware (too short or mostly
+        # without motion), not a real score.
+        record = _make_c3352g_record(score=1)
+        result = parse_t1_c3352g_record(record)
+        assert "last_brush_score" not in result
+
     def test_score_0_not_stored(self):
         record = _make_c3352g_record(score=0)
         result = parse_t1_c3352g_record(record)
@@ -1773,14 +1787,14 @@ class TestParseT1C3352gRecord:
         2026-03-18 13:33:09, score 1). Areas from bytes 23-30.
 
         Bytes 7-8 = 120 is the scheduled programme, bytes 9-10 = 11 the real
-        brushed time (issues #111/#137). Score 1 corroborates the short run:
-        in the #137 buffer the score tracks bytes 9-10 (120/8 -> 1)."""
+        brushed time (issues #111/#137). Score 1 marks a session the firmware
+        voided (too short): 11 s here, so no score is reported."""
         record = bytes.fromhex("1a03120d2109000078000b6400000000000f001d38010e0f0d261001000d0100000100ffffffffffffff")
         result = parse_t1_c3352g_record(record)
         assert result["last_brush_pnum"] == 0
         assert result["last_brush_duration"] == 11
         assert result["last_brush_duration_scheduled"] == 120
-        assert result["last_brush_score"] == 1
+        assert "last_brush_score" not in result
         assert result["last_brush_areas"] == {
             "upper_left_out": 15,
             "upper_left_in": 13,
@@ -2045,6 +2059,13 @@ class TestParseT1C3385w0Record:
         result = parse_t1_c3385w0_record(record)
         assert "last_brush_score" not in result
 
+    def test_score_1_voided_session_not_stored(self):
+        # Score 1 = session voided by the firmware (too short or mostly
+        # without motion), not a real score.
+        record = _make_c3385w0_record(score=1)
+        result = parse_t1_c3385w0_record(record)
+        assert "last_brush_score" not in result
+
     def test_score_0_not_stored(self):
         record = _make_c3385w0_record(score=0)
         result = parse_t1_c3385w0_record(record)
@@ -2212,6 +2233,13 @@ class TestParseY3pStreamRecord:
 
     def test_score_0xff_not_stored(self):
         record = _make_y3p_record(score=0xFF)
+        result = parse_y3p_stream_record(record)
+        assert "last_brush_score" not in result
+
+    def test_score_1_voided_session_not_stored(self):
+        # Score 1 = session voided by the firmware (too short or mostly
+        # without motion), not a real score.
+        record = _make_y3p_record(score=1)
         result = parse_y3p_stream_record(record)
         assert "last_brush_score" not in result
 
