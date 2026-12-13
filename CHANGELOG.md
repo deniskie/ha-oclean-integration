@@ -1,5 +1,17 @@
 # Changelog
 
+## [v1.7.0b2] – 2026-12-13 (beta)
+
+### New
+
+- **Switches *Brush Pause*, *Lift to Wake* and *Wake-up Mode* (#210).** The same three settings as on the device page of the official app. The brush reports their state at every poll, so a change made in the app shows up too. Oclean X Pro Elite (`OCLEANY3P`), `OCLEANY3PD`, X Pro Digital (`OCLEANY3PB`) and `OCLEANY3X` get all three; the Oclean X / X Pro family, R3L, Y5 and the Air 1 family (`OCLEANA1`–`OCLEANA1d`) only *Wake-up Mode*. On other models (A1e/A1f, X Pro 20, X Ultra) the switches stay unavailable, because the app does not send these commands to them either.
+- **Oclean X Ultra 20 (`OCLEANV20`): the stored session is deleted after import (#208).** This brush always reports the *oldest* session it still stores, so every poll showed the same session until the official app cleared it. With the option *Delete sessions on the brush after import* on, the integration now deletes it once it is imported, so the next poll gets the next session. Not yet confirmed on a real X Ultra 20; feedback welcome.
+
+### Fixes
+
+- **Brush-head lifetime is in minutes of brushing, not days (#209).** The brush counts the brush-head limit in minutes of brushing time. The number *Brush Head Lifetime* showed it as days and allowed only 30–365; it now shows minutes and allows 1–65535. **If you had set a limit, set it again:** "90 days" was really 90 minutes (about 36 sessions of 2.5 min). Entity ID and stored value are unchanged.
+- **Voided sessions no longer get a score of 1 (#206).** The brush marks a session it does not rate (too short, or brushed mostly without motion) with score 1. That was shown as a real score of 1; such sessions now have no score. Duration and the other values stay.
+
 ## [v1.7.0b1] – 2026-12-13 (beta)
 
 ### New
