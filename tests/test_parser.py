@@ -341,6 +341,10 @@ class TestParseStateResponse:
         assert _parse_state_response(bytes.fromhex("010e61170d00"))["charging"] is True
         assert _parse_state_response(bytes.fromhex("020e3c170d00"))["charging"] is False
 
+    def test_charging_docked_full_is_not_charging(self):
+        # 0x03 = on the dock with a full battery: the cell no longer charges.
+        assert _parse_state_response(bytes.fromhex("03109a640200"))["charging"] is False
+
     def test_charging_unknown_byte0_omitted(self):
         assert "charging" not in _parse_state_response(bytes.fromhex("000e3c170d00"))
         assert "charging" not in _parse_state_response(bytes.fromhex("ff0e3c170d00"))

@@ -55,6 +55,7 @@ from .const import (
     RESP_UNKNOWN_4B00,
     RESP_UNKNOWN_5400,
     STATE_BYTE0_CHARGING,
+    STATE_BYTE0_DOCKED_FULL,
     STATE_BYTE0_NOT_CHARGING,
     TOOTH_AREA_NAMES,
     ZONE_LEVEL_COVERED,
@@ -448,7 +449,8 @@ def _parse_state_response(payload: bytes) -> dict[str, Any]:
 
     Observed byte layout on Oclean X (response to CMD_QUERY_STATUS 0303):
       byte 0: charging state – 0x01 on the charger, 0x02 off it (APK 4.0.8
-              g/i.java:1620 → onChargingStateChange; confirmed on OCLEANY3M).
+              g/i.java:1620 → onChargingStateChange; confirmed on OCLEANY3M),
+              0x03 on the dock with a full battery → not charging.
               Like the app, it is only taken when byte 3 (capacity) is > 0.
       bytes 1-2: battery voltage in mV, big-endian. The app does not read them
                  (it takes only byte 0 = status and byte 3 = capacity); the meaning
@@ -476,7 +478,7 @@ def _parse_state_response(payload: bytes) -> dict[str, Any]:
         if batt > 0:
             if payload[0] == STATE_BYTE0_CHARGING:
                 result[DATA_CHARGING] = True
-            elif payload[0] == STATE_BYTE0_NOT_CHARGING:
+            elif payload[0] in (STATE_BYTE0_NOT_CHARGING, STATE_BYTE0_DOCKED_FULL):
                 result[DATA_CHARGING] = False
 
     # bytes 1-2 = battery voltage in mV (big-endian). Values outside a Li-ion
