@@ -21,7 +21,7 @@ from .const import (
     DATA_BATTERY,
     DATA_BATTERY_VOLTAGE,
     DATA_BRUSH_HEAD_DAYS,
-    DATA_BRUSH_HEAD_MAX_DAYS,
+    DATA_BRUSH_HEAD_MAX_MINUTES,
     DATA_BRUSH_HEAD_USAGE,
     DATA_BRUSH_MODE,
     DATA_CHARGING,
@@ -1530,7 +1530,7 @@ def parse_device_settings_frame(data: bytes) -> dict[str, Any]:
         result[DATA_OVER_PRESSURE] = data[22] != 0
         result[DATA_AREA_REMIND] = data[23] != 0
     if len(data) >= 27:
-        result[DATA_BRUSH_HEAD_MAX_DAYS] = int.from_bytes(data[25:27], "big")
+        result[DATA_BRUSH_HEAD_MAX_MINUTES] = int.from_bytes(data[25:27], "big")
     if len(data) >= 31:
         result[DATA_BRUSH_HEAD_DAYS] = int.from_bytes(data[27:29], "big")
         result[DATA_BRUSH_HEAD_USAGE] = int.from_bytes(data[29:31], "big")
@@ -1611,8 +1611,8 @@ def _parse_device_settings_response(payload: bytes) -> dict[str, Any]:
     head_times = payload[31]
     _LOGGER.debug(
         "Oclean 0302 brush-head counters –"
-        " headMaxTimeLong=%d (0x%04x, unit TBD)"
-        " headUsedTimeLong=%d (0x%04x, unit TBD)"
+        " headMaxTimeLong=%d (0x%04x, min)"
+        " headUsedTimeLong=%d (0x%04x, min)"
         " headUsedDays=%d"
         " headUsedTimes=%d",
         head_max,

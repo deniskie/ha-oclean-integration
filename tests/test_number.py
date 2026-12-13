@@ -19,8 +19,8 @@ def _make_coordinator(**props):
     coord = MagicMock()
     coord.data = MagicMock()
     coord.last_update_success = True
-    coord.brush_head_max_days = props.get("brush_head_max_days")
-    coord.async_set_brush_head_max_days = AsyncMock()
+    coord.brush_head_max_minutes = props.get("brush_head_max_minutes")
+    coord.async_set_brush_head_max_minutes = AsyncMock()
     return coord
 
 
@@ -44,11 +44,17 @@ class TestNumberDescriptions:
 
     def test_min_value(self):
         desc = NUMBER_DESCRIPTIONS[0]
-        assert desc.native_min_value == 30
+        assert desc.native_min_value == 1
 
     def test_max_value(self):
+        # 0217 carries a uint16: 1-65535 min.
         desc = NUMBER_DESCRIPTIONS[0]
-        assert desc.native_max_value == 365
+        assert desc.native_max_value == 65535
+
+    def test_unit_is_minutes_of_brushing(self):
+        # headMaxTimeLong counts minutes of brushing, not days: issue #172 log,
+        # headUsedTimeLong 14 after 6 sessions of 150 s; limit read back as 240.
+        assert NUMBER_DESCRIPTIONS[0].native_unit_of_measurement == "min"
 
     def test_step(self):
         desc = NUMBER_DESCRIPTIONS[0]
@@ -73,7 +79,7 @@ class TestOcleanNumberAssumedState:
 
 class TestOcleanNumberNativeValue:
     def test_returns_int_when_set(self):
-        number, _ = _make_number("brush_head_max_days", brush_head_max_days=90)
+        number, _ = _make_number("brush_head_max_days", brush_head_max_minutes=90)
         assert number.native_value == 90
         assert isinstance(number.native_value, int)
 
@@ -92,7 +98,7 @@ class TestOcleanNumberSetNativeValue:
     async def test_calls_coordinator_setter(self):
         number, coord = _make_number("brush_head_max_days")
         await number.async_set_native_value(120.0)
-        coord.async_set_brush_head_max_days.assert_awaited_once_with(120)
+        coord.async_set_brush_head_max_minutes.assert_awaited_once_with(120)
 
 
 # ---------------------------------------------------------------------------

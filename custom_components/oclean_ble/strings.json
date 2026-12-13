@@ -72,7 +72,7 @@
     },
     "number": {
       "brush_head_max_days": {
-        "name": "Brush Head Max Lifetime"
+        "name": "Brush Head Limit (Brushing Minutes)"
       }
     },
     "sensor": {

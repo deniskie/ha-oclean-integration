@@ -6,9 +6,9 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.oclean_ble.const import (
-    CMD_BRUSH_HEAD_MAX_DAYS,
+    CMD_BRUSH_HEAD_MAX,
     CMD_CLEAR_BRUSH_HEAD,
-    DATA_BRUSH_HEAD_MAX_DAYS,
+    DATA_BRUSH_HEAD_MAX_MINUTES,
     WRITE_CHAR_UUID,
 )
 from custom_components.oclean_ble.parser import parse_device_settings_frame
@@ -103,9 +103,9 @@ class TestBrushHeadMaxDays:
         brush = FakeOcleanBrush(PROFILES[model])
         coord = _coord(model)
 
-        await run_fake_action(coord, brush, lambda c: c.async_set_brush_head_max_days(90))
+        await run_fake_action(coord, brush, lambda c: c.async_set_brush_head_max_minutes(90))
 
-        assert _writes(brush, CMD_BRUSH_HEAD_MAX_DAYS) == [bytes.fromhex("0217005a")]
+        assert _writes(brush, CMD_BRUSH_HEAD_MAX) == [bytes.fromhex("0217005a")]
 
     @pytest.mark.asyncio
     async def test_little_endian_on_z1(self):
@@ -113,9 +113,9 @@ class TestBrushHeadMaxDays:
         brush = FakeOcleanBrush(PROFILES["OCLEANY5"])
         coord = _coord("OCLEANY5")
 
-        await run_fake_action(coord, brush, lambda c: c.async_set_brush_head_max_days(90))
+        await run_fake_action(coord, brush, lambda c: c.async_set_brush_head_max_minutes(90))
 
-        assert _writes(brush, CMD_BRUSH_HEAD_MAX_DAYS) == [bytes.fromhex("02175a00")]
+        assert _writes(brush, CMD_BRUSH_HEAD_MAX) == [bytes.fromhex("02175a00")]
 
     @pytest.mark.parametrize(
         ("model", "expected"),
@@ -136,17 +136,17 @@ class TestBrushHeadMaxDays:
     def test_settings_frame_reads_head_max_value(self):
         data = bytearray(32)
         data[25:27] = (90).to_bytes(2, "big")
-        assert parse_device_settings_frame(bytes(data))[DATA_BRUSH_HEAD_MAX_DAYS] == 90
+        assert parse_device_settings_frame(bytes(data))[DATA_BRUSH_HEAD_MAX_MINUTES] == 90
 
     def test_short_settings_frame_has_no_head_max_value(self):
-        assert DATA_BRUSH_HEAD_MAX_DAYS not in parse_device_settings_frame(bytes(26))
+        assert DATA_BRUSH_HEAD_MAX_MINUTES not in parse_device_settings_frame(bytes(26))
 
-    @pytest.mark.parametrize(("raw", "expected"), [(90, 90), (365, 365), (0, None), (7200, None)])
+    @pytest.mark.parametrize(("raw", "expected"), [(90, 90), (240, 240), (7200, 7200), (65535, 65535), (0, None)])
     def test_coordinator_accepts_only_plausible_readback(self, raw, expected):
         coord = _coord("OCLEANY3P")
-        coord._brush_head_max_days = None
-        coord._apply_settings_readback({DATA_BRUSH_HEAD_MAX_DAYS: raw})
-        assert coord.brush_head_max_days == expected
+        coord._brush_head_max_minutes = None
+        coord._apply_settings_readback({DATA_BRUSH_HEAD_MAX_MINUTES: raw})
+        assert coord.brush_head_max_minutes == expected
 
 
 # ---------------------------------------------------------------------------
