@@ -26,6 +26,7 @@ select = [
     "PIE",    # flake8-pie: misc improvements (no unnecessary pass, dict merge, etc.)
     "PT",     # flake8-pytest-style: pytest best practices (match= on raises, etc.)
     "RUF100", # ruff: unused noqa directives
+    "C90",    # mccabe: cyclomatic complexity gate (max-complexity below)
 ]
 ignore = [
     # Line length handled per-project style (coordinator.py has long lines intentionally)
@@ -53,9 +54,13 @@ ignore = [
     "UP041",
 ]
 
+[tool.ruff.lint.mccabe]
+# New functions above this fail CI; split them instead of adding a noqa.
+max-complexity = 15
+
 [tool.ruff.lint.per-file-ignores]
 # Tests import freely and may redefine names for readability
-"tests/*" = ["F401", "F811", "PLC0415"]
+"tests/*" = ["F401", "F811", "PLC0415", "C901"]
 # Lazy imports are intentional: aioesphomeapi is optional (proxy-only),
 # device_registry and recorder API must be loaded at runtime
 "custom_components/oclean_ble/coordinator.py" = ["PLC0415"]

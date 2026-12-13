@@ -103,7 +103,6 @@ from .const import (
     OCLEANY3M_SCHEMES,
     READ_NOTIFY_CHAR_UUID,
     RECEIVE_BRUSH_UUID,
-    RESP_DEVICE_SETTINGS,
     SCHEMES_BY_MODEL,
     STORAGE_VERSION,
     WAKE_UP_MODE_OFF,
@@ -111,19 +110,12 @@ from .const import (
 )
 from .models import OcleanDeviceData
 from .parser import (
-    T1_C3352G_RECORD_SIZE,
-    parse_a1_record,
     parse_battery,
     parse_device_settings_frame,
     parse_notification,
-    parse_t1_c3352g_record,
-    parse_t1_c3385w0_record,
-    parse_y3p_stream_record,
-    split_t1_records,
 )
 from .program_utils import validate_program_steps
 from .protocol import (
-    A1_RECORD_MODELS,
     UNKNOWN,
     DeviceProtocol,
     allows_short_records,
@@ -135,6 +127,14 @@ from .protocol import (
     needs_clock_probe,
     protocol_for_model,
     uses_raw_area_seconds,
+)
+from .reassembly import (
+    T1_MAGIC,
+    SettingsFrameAssembler,
+    T1StreamAssembler,
+    is_t1_header,
+    resolve_undated_parser,
+    select_t1_parser,
 )
 from .statistics import import_new_sessions
 
@@ -1273,32 +1273,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         """Connect to the device, read data, then disconnect."""
         collected: dict[str, Any] = {}
 
-        # Resolve a BLEDevice through HA's bluetooth layer (covers local adapters
-        # AND active ESPHome proxies).
-        ble_device = self._resolve_ble_device()
-
-        client = await establish_connection(
-            BleakClient,
-            ble_device,
-            self._device_name,
-            max_attempts=3,
-        )
-
-        all_sessions: list[dict[str, Any]] = []
-        try:
-            all_sessions = await asyncio.wait_for(
-                self._setup_and_read(client, collected),
-                timeout=BLE_POLL_TOTAL_TIMEOUT,
-            )
-        except asyncio.TimeoutError:
-            self._log.warning(
-                "poll exceeded total timeout of %ds – aborting",
-                BLE_POLL_TOTAL_TIMEOUT,
-            )
-            raise
-        finally:
-            with contextlib.suppress(Exception):
-                await client.disconnect()
+        all_sessions = await self._connect_and_read(collected)
 
         # Disconnect+reconnect retry: when notification subscription failed on
         # all data characteristics (persistent "Notify acquired" / stale BlueZ
@@ -1307,24 +1282,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         if not self._last_subscribe_ok and not all_sessions:
             self._log.info("subscription failed and no sessions received – retrying with fresh BLE connection")
             collected.clear()
-            ble_device = self._resolve_ble_device()
-            client = await establish_connection(
-                BleakClient,
-                ble_device,
-                self._device_name,
-                max_attempts=3,
-            )
-            try:
-                all_sessions = await asyncio.wait_for(
-                    self._setup_and_read(client, collected),
-                    timeout=BLE_POLL_TOTAL_TIMEOUT,
-                )
-            except asyncio.TimeoutError:
-                self._log.warning("reconnect retry also timed out")
-                raise
-            finally:
-                with contextlib.suppress(Exception):
-                    await client.disconnect()
+            all_sessions = await self._connect_and_read(collected, retry=True)
 
         self.last_poll_successful = True
         stream_complete = bool(collected.pop(_STORED_STREAM_COMPLETE, False))
@@ -1357,22 +1315,63 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 self._post_brush_cooldown_s / 3600,
             )
 
-        # Software brush-head counter: fallback when device does not report headUsedTimes
-        # via 0302. Incremented per new session; hardware value from 0302 takes priority
-        # and keeps the SW counter in sync so switching between HW/SW is seamless.
+        self._update_brush_head_count(collected, new_session_count)
+        self._apply_settings_readback(collected)
+        merged = self._merge_with_last(collected)
+        self._last_raw = merged
+
+        # Persist after every successful poll so that battery, model, and session
+        # fields survive an HA restart even when no new sessions were imported.
+        await self._save_store()
+
+        if self._clear_after_import and await self._clear_stored_sessions(collected, all_sessions, stream_complete):
+            merged[DATA_STORED_SESSIONS] = 0
+            await self._save_store()
+
+        return merged
+
+    async def _connect_and_read(self, collected: dict[str, Any], retry: bool = False) -> list[dict[str, Any]]:
+        """Open one BLE connection, run the poll sequence, always disconnect."""
+        # Resolve a BLEDevice through HA's bluetooth layer (covers local adapters
+        # AND active ESPHome proxies).
+        ble_device = self._resolve_ble_device()
+        client = await establish_connection(
+            BleakClient,
+            ble_device,
+            self._device_name,
+            max_attempts=3,
+        )
+        try:
+            return await asyncio.wait_for(
+                self._setup_and_read(client, collected),
+                timeout=BLE_POLL_TOTAL_TIMEOUT,
+            )
+        except asyncio.TimeoutError:
+            if retry:
+                self._log.warning("reconnect retry also timed out")
+            else:
+                self._log.warning("poll exceeded total timeout of %ds – aborting", BLE_POLL_TOTAL_TIMEOUT)
+            raise
+        finally:
+            with contextlib.suppress(Exception):
+                await client.disconnect()
+
+    def _update_brush_head_count(self, collected: dict[str, Any], new_session_count: int) -> None:
+        """Software brush-head counter: fallback when the device does not report headUsedTimes.
+
+        Incremented per new session; the hardware value from 0302 takes priority
+        and keeps the SW counter in sync so switching between HW/SW is seamless.
+        """
         if DATA_BRUSH_HEAD_USAGE in collected:
             self._brush_head_sw_count = collected[DATA_BRUSH_HEAD_USAGE]
-        else:
-            if new_session_count > 0:
-                self._brush_head_sw_count += new_session_count
-                self._log.debug(
-                    "sw brush-head count incremented by %d → %d", new_session_count, self._brush_head_sw_count
-                )
-            collected[DATA_BRUSH_HEAD_USAGE] = self._brush_head_sw_count
+            return
+        if new_session_count > 0:
+            self._brush_head_sw_count += new_session_count
+            self._log.debug("sw brush-head count incremented by %d → %d", new_session_count, self._brush_head_sw_count)
+        collected[DATA_BRUSH_HEAD_USAGE] = self._brush_head_sw_count
 
-        self._apply_settings_readback(collected)
-
-        # Merge with last known persistent data, then overwrite with fresh values
+    def _merge_with_last(self, collected: dict[str, Any]) -> dict[str, Any]:
+        """Merge this poll's values over the last known persistent data."""
         merged = {**{k: self._last_raw.get(k) for k in _PERSISTENT_KEYS}, **collected}
 
         # Clear stale enrichment fields (score/areas/pressure) when a NEW session is
@@ -1399,17 +1398,6 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 else:
                     merged.pop(key, None)
             self._log.debug("kept newer stored session (ts=%d) over older polled ts=%d", prev_ts, new_ts)
-
-        self._last_raw = merged
-
-        # Persist after every successful poll so that battery, model, and session
-        # fields survive an HA restart even when no new sessions were imported.
-        await self._save_store()
-
-        if self._clear_after_import and await self._clear_stored_sessions(collected, all_sessions, stream_complete):
-            merged[DATA_STORED_SESSIONS] = 0
-            await self._save_store()
-
         return merged
 
     def _inline_store_clear_due(self, collected: dict[str, Any], all_sessions: list[dict[str, Any]]) -> bool:
@@ -1514,7 +1502,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         self._finalize_sessions(collected, all_sessions)
         return all_sessions
 
-    def _make_notification_handler(
+    def _make_notification_handler(  # noqa: C901 – mccabe counts the nested closures
         self,
         collected: dict[str, Any],
         all_sessions: list[dict[str, Any]],
@@ -1539,11 +1527,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         raw continuation packets until all record_count × 42 bytes are received.
         The handler detects the header, accumulates continuation chunks, and
         flushes complete records through the appropriate parse function when the
-        buffer is full.  OCLEANY3M/OCLEANY3 encode year_base (year−2000) at byte 0
-        and use ``parse_t1_c3385w0_record`` (tooth-zone areas at bytes 11-19).
-        OCLEANY3P with non-zero year_base uses ``parse_t1_c3352g_record`` (bytes 11-19
-        are pressureRatio, not areas; area data comes from 021f push notifications).
-        OCLEANY3P with year_base=0x00 uses ``parse_y3p_stream_record``.
+        buffer is full.  The buffers live in ``reassembly.py``; the record parser
+        is picked by ``select_t1_parser``.  All TYPE1 parsers read score (byte 33)
+        and per-zone areas (gestureArray, bytes 23-30) inline from the record;
+        bytes 11-15 are pressureRatio (issue #109).
 
         Routing (issue #172, APK g/e.java: ``uuid.compareTo(this.B)``): only
         packets from the characteristic that delivered the *B# header are
@@ -1554,31 +1541,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         *reply_received* (optional) is set on every notification so
         ``_send_query_commands`` can wait for one reply per command.
         """
-        _log = self._log  # capture for use in the closure
-
-        # Mutable reassembly state – use a dict to avoid 'nonlocal' for primitives.
-        _t1: dict[str, Any] = {
-            "in_progress": False,
-            "buf": bytearray(),
-            "expected": 0,
-            "count": 0,
-            "parse_fn": parse_t1_c3385w0_record,
-            "src": None,  # UUID of the characteristic that sent the header
-            "allow_short": True,
-        }
-
-        # '#'-framed 0302 settings reply (all APK handlers, w/a.java): first packet
-        # 0302 '#' LL + data, continuation packets 0302 + data, LL - 2 data bytes.
-        _s302: dict[str, Any] = {"in_progress": False, "buf": bytearray(), "expected": 0}
-
-        def _finish_settings() -> None:
-            buf = bytes(_s302["buf"])
-            _s302["in_progress"] = False
-            _s302["buf"] = bytearray()
-            _accept(parse_device_settings_frame(buf))
-
-        # Magic header bytes for the *B# multi-packet format (after 0307 prefix).
-        _T1_MAGIC = b"\x2a\x42\x23"  # '*B#'
+        log = self._log  # capture for use in the closure
+        stream = T1StreamAssembler()
+        settings = SettingsFrameAssembler()
 
         def _accept(parsed: dict[str, Any]) -> None:
             """Merge one parsed dict into collected/all_sessions (shared logic)."""
@@ -1600,53 +1565,47 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 all_sessions.append(dict(parsed))
                 session_received.set()
 
-        def _flush_t1_buffer() -> None:
-            """Parse all complete 42-byte records from the reassembly buffer."""
-            buf = bytes(_t1["buf"])
-            parse_fn = _t1["parse_fn"]
-            _t1["in_progress"] = False
-            _t1["buf"] = bytearray()
-            _t1["expected"] = 0
-            _t1["parse_fn"] = parse_t1_c3385w0_record
-            records = split_t1_records(buf, allow_short=_t1["allow_short"])
-            num_records = len(records)
+        def _flush_stream() -> None:
+            """Parse all complete records from the *B# buffer."""
+            records, parse_fn, count = stream.take()
             if parse_fn is None:
-                # Page started with an undated OCLEANY3P placeholder: the first
-                # dated record tells the layout (year byte set → C3352g).
-                first_dated = next((r for r in records if any(r[:6])), None)
-                parse_fn = (
-                    parse_y3p_stream_record
-                    if first_dated is not None and first_dated[0] == 0x00
-                    else parse_t1_c3352g_record
-                )
-                _log.debug("*B# undated first record: using %s", parse_fn.__name__)
-            # OCLEANY3PD uses the APK Y3PD coverage threshold (10) instead of the
-            # default (9); all other TYPE1 models use the default.
-            _model = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None) or ""
-            norm_thr = AREA_COVERAGE_Y3PD_THRESHOLD if _model == "OCLEANY3PD" else AREA_COVERAGE_NORM_THRESHOLD
-            # Devices the app identifies by an "HH" hardware revision (issue #154).
-            _hw = collected.get(DATA_HW_REVISION) or (self.data.hw_revision if self.data else None)
-            raw_secs = uses_raw_area_seconds(_hw)
-            gesture_power = has_gesture_power(_hw)
-            _log.debug("*B# reassembly complete: parsing %d record(s)", num_records)
-            collected[_STORED_STREAM_COMPLETE] = num_records >= _t1["count"]
+                parse_fn = resolve_undated_parser(records)
+                log.debug("*B# undated first record: using %s", parse_fn.__name__)
+            parse_kwargs = self._record_parse_kwargs(collected)
+            log.debug("*B# reassembly complete: parsing %d record(s)", len(records))
+            collected[_STORED_STREAM_COMPLETE] = len(records) >= count
             for chunk in records:
-                _accept(
-                    parse_fn(
-                        chunk,
-                        coverage_norm_threshold=norm_thr,
-                        raw_area_seconds=raw_secs,
-                        include_gesture_power=gesture_power,
-                    )
-                )
+                _accept(parse_fn(chunk, **parse_kwargs))
 
-        def _is_t1_header(data: bytes) -> bool:
-            return len(data) >= 8 and data[:2] == b"\x03\x07" and data[2:5] == _T1_MAGIC
+        def _start_stream(data: bytes, src: str | None, parsed: dict[str, Any]) -> None:
+            """Handle a 0307 *B# header (payload[3:5] = record count, BE)."""
+            payload = data[2:]  # strip 0307 prefix
+            record_count = (payload[3] << 8) | payload[4]
+            # Sessions the brush still holds (it only clears them on 0202).
+            collected[DATA_STORED_SESSIONS] = record_count
+            if record_count == 0:
+                # Count 0 comes with the 13-byte last-session record or 0xFF
+                # filler, which parse_notification already handled.
+                _accept(parsed)
+                return
+            inline = payload[5:]  # bytes already in this packet (from record byte 0)
+            model_id = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None)
+            parse_fn, parser_name = select_t1_parser(model_id, inline)
+            stream.start(inline, record_count, src, allows_short_records(model_id), parse_fn)
+            log.debug(
+                "*B# header: count=%d, expected=%d bytes, inline=%d bytes, parser=%s",
+                record_count,
+                stream.expected,
+                len(inline),
+                parser_name,
+            )
+            if stream.is_complete():
+                _flush_stream()
 
         def handler(_sender: Any, raw: bytearray) -> None:
             data = bytes(raw)
             src = _sender_uuid(_sender)
-            _log.debug("notification raw: %s", data.hex())
+            log.debug("notification raw: %s", data.hex())
             if reply_received is not None:
                 reply_received.set()
 
@@ -1657,130 +1616,75 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             # can coincidentally match any known prefix.  Packets from another
             # characteristic (e.g. a late 0302 reply on fbb86) are not part of
             # the stream (issue #172).
-            from_other_char = src is not None and _t1["src"] is not None and src != _t1["src"]
-            if _t1["in_progress"] and not from_other_char and _is_t1_header(data):
-                _log.debug(
-                    "*B# new header during reassembly (%d/%d bytes) – restarting",
-                    len(_t1["buf"]),
-                    _t1["expected"],
+            if stream.owns(src) and is_t1_header(data):
+                log.debug(
+                    "*B# new header during reassembly (%d/%d bytes) – restarting", len(stream.buf), stream.expected
                 )
-                _t1["in_progress"] = False
-                _t1["buf"] = bytearray()
-            if _t1["in_progress"] and not from_other_char:
-                _t1["buf"].extend(data)
-                _log.debug(
-                    "*B# continuation: +%d bytes (%d/%d)",
-                    len(data),
-                    len(_t1["buf"]),
-                    _t1["expected"],
-                )
-                # Short records (issue #154) make the stream shorter than
-                # count × 42, so also finish once all records are present.
-                if (
-                    len(_t1["buf"]) >= _t1["expected"]
-                    or len(split_t1_records(bytes(_t1["buf"]), allow_short=_t1["allow_short"])) >= _t1["count"]
-                ):
-                    _flush_t1_buffer()
+                stream.abort()
+            if stream.owns(src):
+                stream.extend(data)
+                log.debug("*B# continuation: +%d bytes (%d/%d)", len(data), len(stream.buf), stream.expected)
+                if stream.is_complete():
+                    _flush_stream()
                 return
 
             # --- '#'-framed 0302 settings reply (issue #154) ---
-            if data[:2] == RESP_DEVICE_SETTINGS:
-                if _s302["in_progress"]:
-                    _s302["buf"].extend(data[2:])
-                    if len(_s302["buf"]) >= _s302["expected"]:
-                        _finish_settings()
-                    return
-                if len(data) >= 4 and data[2] == 0x23 and data[3] >= 4:
-                    _s302["buf"] = bytearray(data[4:])
-                    _s302["expected"] = data[3] - 2
-                    _s302["in_progress"] = True
-                    _log.debug("0302 '#' frame: expecting %d data bytes", _s302["expected"])
-                    if len(_s302["buf"]) >= _s302["expected"]:
-                        _finish_settings()
-                    return
+            was_framing = settings.in_progress
+            consumed, frame = settings.feed(data)
+            if consumed:
+                if not was_framing:
+                    log.debug("0302 '#' frame: expecting %d data bytes", settings.expected)
+                if frame is not None:
+                    _accept(parse_device_settings_frame(frame))
+                return
 
             # --- Normal notification dispatch ---
             parsed = parse_notification(data)
-            _log.debug("notification parsed: %s", parsed)
+            log.debug("notification parsed: %s", parsed)
 
-            # --- Check for *B# multi-packet header (0307 + *B# magic + count) ---
-            # payload[3:5] = record_count (2-byte BE).
-            # payload[5] = record byte 0 (year_base for OCLEANY3; 0x00 for OCLEANY3P).
-            # Both devices use the same *B# format; year_base=0x00 selects the Y3P parser.
-            if len(data) >= 8 and data[2:5] == _T1_MAGIC:
-                payload = data[2:]  # strip 0307 prefix
-                record_count = (payload[3] << 8) | payload[4]
-                # Sessions the brush still holds (it only clears them on 0202).
-                collected[DATA_STORED_SESSIONS] = record_count
-                if record_count > 0:
-                    total_expected = record_count * T1_C3352G_RECORD_SIZE
-                    inline = bytearray(payload[5:])  # bytes already in this packet (from record byte 0)
-                    _model_id = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None)
-                    _t1["buf"] = inline
-                    _t1["expected"] = total_expected
-                    _t1["count"] = record_count
-                    _t1["src"] = src
-                    _t1["allow_short"] = allows_short_records(_model_id)
-                    _t1["in_progress"] = True
-                    if _model_id in A1_RECORD_MODELS:
-                        # Air 1 family: own record layout (APK g/f mode 1, issue #162)
-                        _t1["parse_fn"] = parse_a1_record
-                        _parser_name = "A1"
-                    elif str(_model_id or "").startswith("OCLEANY3P") and payload[5:11] == bytes(6):
-                        # OCLEANY3P firmware can keep an undated placeholder entry
-                        # (date bytes 0-5 all zero) and, the history being circular,
-                        # put it first. Its zero byte 0 says nothing about the page
-                        # layout: decide at flush time from the first dated record.
-                        _t1["parse_fn"] = None
-                        _parser_name = "Y3P (decided by first dated record)"
-                    elif payload[5] == 0x00:
-                        _t1["parse_fn"] = parse_y3p_stream_record
-                        _parser_name = "Y3P-stream"
-                    elif str(_model_id or "").startswith("OCLEANY3P"):
-                        _t1["parse_fn"] = parse_t1_c3352g_record
-                        _parser_name = "C3352g (Y3P)"
-                    else:
-                        _t1["parse_fn"] = parse_t1_c3385w0_record
-                        _parser_name = "C3385w0 (Y3M/Y3)"
-                    _log.debug(
-                        "*B# header: count=%d, expected=%d bytes, inline=%d bytes, parser=%s",
-                        record_count,
-                        total_expected,
-                        len(inline),
-                        _parser_name,
-                    )
-                    if (
-                        len(inline) >= total_expected
-                        or len(split_t1_records(bytes(inline), allow_short=_t1["allow_short"])) >= record_count
-                    ):
-                        _flush_t1_buffer()
-                    # parse_notification returned {} for this case (deferred branch);
-                    # do not call _accept – reassembly handles the data.
-                    return
-
+            # --- *B# multi-packet header (0307 + *B# magic + count) ---
+            # For count > 0 parse_notification returned {} (deferred): the
+            # reassembly handles the data.
+            if len(data) >= 8 and data[2:5] == T1_MAGIC:
+                _start_stream(data, src, parsed)
+                return
             _accept(parsed)
 
         def flush_pending() -> None:
-            """Flush any complete 42-byte records buffered so far.
+            """Flush any complete records buffered so far.
 
             Called after the BLE session-wait timeout to recover records that
             arrived before the connection is torn down but before the full
             expected byte count was reached (e.g. slow ESPHome BLE proxy).
             """
-            if _s302["in_progress"]:
-                _log.debug("0302 partial flush: %d/%d bytes", len(_s302["buf"]), _s302["expected"])
-                _finish_settings()
-            if _t1["in_progress"] and _t1["buf"]:
+            if settings.in_progress:
+                log.debug("0302 partial flush: %d/%d bytes", len(settings.buf), settings.expected)
+                _accept(parse_device_settings_frame(settings.take()))
+            if stream.in_progress and stream.buf:
                 # split_t1_records drops an incomplete trailing fragment itself.
-                _log.debug(
+                log.debug(
                     "*B# partial flush: %d/%d bytes, flushing %d complete record(s)",
-                    len(_t1["buf"]),
-                    _t1["expected"],
-                    len(split_t1_records(bytes(_t1["buf"]), allow_short=_t1["allow_short"])),
+                    len(stream.buf),
+                    stream.expected,
+                    len(stream.records()),
                 )
-                _flush_t1_buffer()
+                _flush_stream()
 
         return handler, flush_pending
+
+    def _record_parse_kwargs(self, collected: dict[str, Any]) -> dict[str, Any]:
+        """Per-device options for the *B# record parsers."""
+        model = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None) or ""
+        # Devices the app identifies by an "HH" hardware revision (issue #154).
+        hw = collected.get(DATA_HW_REVISION) or (self.data.hw_revision if self.data else None)
+        return {
+            # OCLEANY3PD uses the APK Y3PD coverage threshold (10), all others the default (9).
+            "coverage_norm_threshold": (
+                AREA_COVERAGE_Y3PD_THRESHOLD if model == "OCLEANY3PD" else AREA_COVERAGE_NORM_THRESHOLD
+            ),
+            "raw_area_seconds": uses_raw_area_seconds(hw),
+            "include_gesture_power": has_gesture_power(hw),
+        }
 
     async def _run_ble_queries(
         self,
