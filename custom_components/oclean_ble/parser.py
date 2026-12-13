@@ -24,6 +24,7 @@ from .const import (
     DATA_BRUSH_HEAD_MAX_DAYS,
     DATA_BRUSH_HEAD_USAGE,
     DATA_BRUSH_MODE,
+    DATA_CHARGING,
     DATA_LAST_BRUSH_AREAS,
     DATA_LAST_BRUSH_COVERAGE,
     DATA_LAST_BRUSH_DURATION,
@@ -53,6 +54,8 @@ from .const import (
     RESP_STATE,
     RESP_UNKNOWN_4B00,
     RESP_UNKNOWN_5400,
+    STATE_BYTE0_CHARGING,
+    STATE_BYTE0_NOT_CHARGING,
     TOOTH_AREA_NAMES,
     ZONE_LEVEL_COVERED,
     ZONE_LEVEL_NONE,
@@ -444,7 +447,9 @@ def _parse_state_response(payload: bytes) -> dict[str, Any]:
     """Parse a 0303 state response payload (bytes after the 2-byte type marker).
 
     Observed byte layout on Oclean X (response to CMD_QUERY_STATUS 0303):
-      byte 0: status flags (observed: always 0x02 on Oclean X)
+      byte 0: charging state – 0x01 on the charger, 0x02 off it (APK 4.0.8
+              g/i.java:1620 → onChargingStateChange; confirmed on OCLEANY3M).
+              Like the app, it is only taken when byte 3 (capacity) is > 0.
       bytes 1-2: battery voltage in mV, big-endian. The app does not read them
                  (it takes only byte 0 = status and byte 3 = capacity); the meaning
                  comes from logs, where the value rises with byte 3 on every device
@@ -467,6 +472,12 @@ def _parse_state_response(payload: bytes) -> dict[str, Any]:
         batt = int(payload[3])
         if 0 <= batt <= 100:
             result[DATA_BATTERY] = batt
+        # The app treats capacity <= 0 as an error, not as a charging state.
+        if batt > 0:
+            if payload[0] == STATE_BYTE0_CHARGING:
+                result[DATA_CHARGING] = True
+            elif payload[0] == STATE_BYTE0_NOT_CHARGING:
+                result[DATA_CHARGING] = False
 
     # bytes 1-2 = battery voltage in mV (big-endian). Values outside a Li-ion
     # cell's range mean a different layout and are dropped.
@@ -480,8 +491,7 @@ def _parse_state_response(payload: bytes) -> dict[str, Any]:
     # Log unknown bytes to help identify their purpose over time.
     # Enable via:  logger: logs: custom_components.oclean_ble: debug
     _LOGGER.debug(
-        "Oclean STATE unknown bytes – b0=0x%02x (bit0=unused) b4-5=%s",
-        payload[0],
+        "Oclean STATE unknown bytes – b4-5=%s",
         payload[4:6].hex() if len(payload) >= 6 else "n/a",
     )
 

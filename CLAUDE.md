@@ -240,6 +240,12 @@ Score and per-zone areas are **inline in the reassembled 42-byte `*B#` record** 
 4. Areas look unbalanced despite a high score? Confirm areas come from bytes 23-30, not the pressureRatio bytes 11-15 (the issue #109 bug).
 5. Check 0303/0302 responses: `grep "STATE parsed\|0302 brush-head counters" oclean_ble.log` – both must appear; they are sent via fbb85 (fbb89 gets no answer)
 
+### Byte 0 in 0303 STATE response = charging state
+
+APK 4.0.8 `g/i.java:1620` forwards byte 0 as `ChangeType.STATE`, which `g/c.java` maps to `onChargingStateChange`. The app never overrides that callback, so the values are not in the APK. Confirmed on an OCLEANY3M (2026-12-13): `0x01` on the charger (voltage +37 mV within a minute), `0x02` off it. Every older log shows `0x02`; none was taken on the charger. Like the app, it is taken only when byte 3 (capacity) is > 0. Parsed as `charging` → `binary_sensor` (device class `battery_charging`). Not a persistent key: a poll without a 0303 reply leaves it unknown. On the charger the `*B#` stream once stopped at 513/546 bytes (8 s timeout); off the charger it was complete.
+
+There is **no live brushing state** for the supported families: `ChangeType.RUNNING` (`onRunningState`) is emitted only by handlers `b0`, `r`, `w0`, `v0`, not by `g/e`, `g/f`, `g/g`, `g/i`. `030D` (`onStatusChange`) is sent only by `g/i` mode 2 (BAIYAO_W1).
+
 ### Bytes 1-2 in 0303 STATE response = battery voltage
 
 The official app does **not** read bytes 1-2 of the 0303 STATE response: every handler in APK 4.0.8 (`g/e`, `g/f`, `g/g`, `g/i`) takes only byte 0 (status) and byte 3 (capacity). The logs show that bytes 1-2 are the battery voltage in mV, big-endian: 86 distinct replies across devices rise with byte 3, from 0x0e30 = 3632 mV at 22 % to 0x109a = 4250 mV at 100 %. Parsed as `battery_voltage` (diagnostic, kept only within 2500-4500 mV). Byte 4 is **not** the stored-session count (OCLEANY3P shows 2 while `*B#` reports 3-17).

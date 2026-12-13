@@ -60,6 +60,11 @@
         "name": "Brush Scheme"
       }
     },
+    "binary_sensor": {
+      "charging": {
+        "name": "Charging"
+      }
+    },
     "switch": {
       "area_remind": {
         "name": "Area Reminder"

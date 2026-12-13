@@ -160,6 +160,11 @@
         }
       }
     },
+    "binary_sensor": {
+      "charging": {
+        "name": "In carica"
+      }
+    },
     "switch": {
       "area_remind": {
         "name": "Promemoria cambio zona"

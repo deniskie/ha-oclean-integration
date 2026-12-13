@@ -230,6 +230,12 @@ DATA_BATTERY_UPDATED = "battery_updated"  # Unix timestamp of the last real batt
 # Battery voltage in mV: 0303 STATE bytes 1-2 (big-endian). Not read by the app;
 # identified from logs (rises with byte 3 across all devices, 3632 mV @ 22 % to 4250 mV @ 100 %).
 DATA_BATTERY_VOLTAGE = "battery_voltage"
+# Charging state: 0303 STATE byte 0. APK 4.0.8 g/i.java:1620 forwards it as
+# onChargingStateChange (the app never displays it). Confirmed on an OCLEANY3M
+# (2026-12-13): 0x01 on the charger, 0x02 off it. Other values are not mapped.
+DATA_CHARGING = "charging"
+STATE_BYTE0_CHARGING = 0x01
+STATE_BYTE0_NOT_CHARGING = 0x02
 BATTERY_VOLTAGE_MIN_MV = 2500  # plausibility window for a single Li-ion cell
 BATTERY_VOLTAGE_MAX_MV = 4500
 # Sessions stored on the brush: record count from the 0307 *B# header. The brush

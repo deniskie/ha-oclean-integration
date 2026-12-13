@@ -335,6 +335,21 @@ class TestParseStateResponse:
         assert _parse_state_response(bytes.fromhex("020e461b0100"))["battery_voltage"] == 3654
         assert _parse_state_response(bytes.fromhex("02109a640200"))["battery_voltage"] == 4250
 
+    def test_charging_from_byte0(self):
+        # Real OCLEANY3M replies (2026-12-13): 0x01 on the charger, 0x02 off it.
+        # APK 4.0.8 g/i.java:1620 forwards byte 0 as onChargingStateChange.
+        assert _parse_state_response(bytes.fromhex("010e61170d00"))["charging"] is True
+        assert _parse_state_response(bytes.fromhex("020e3c170d00"))["charging"] is False
+
+    def test_charging_unknown_byte0_omitted(self):
+        assert "charging" not in _parse_state_response(bytes.fromhex("000e3c170d00"))
+        assert "charging" not in _parse_state_response(bytes.fromhex("ff0e3c170d00"))
+
+    def test_charging_omitted_when_capacity_zero_or_missing(self):
+        # The app reports an error instead of a charging state when byte 3 <= 0.
+        assert "charging" not in _parse_state_response(bytes.fromhex("010e3c000d00"))
+        assert "charging" not in _parse_state_response(bytes([0x01, 0x0E, 0x39]))
+
     def test_battery_voltage_outside_li_ion_range_ignored(self):
         # 0x4b00 = 19200 mV and 0x0000 are not a cell voltage.
         assert "battery_voltage" not in _parse_state_response(bytes([0x02, 0x4B, 0x00, 0x1D]))

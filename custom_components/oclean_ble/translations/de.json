@@ -60,6 +60,11 @@
         "name": "Putzprogramm"
       }
     },
+    "binary_sensor": {
+      "charging": {
+        "name": "Lädt"
+      }
+    },
     "switch": {
       "area_remind": {
         "name": "Zahnbereichs-Erinnerung"

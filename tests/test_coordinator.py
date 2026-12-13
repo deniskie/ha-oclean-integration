@@ -2218,6 +2218,24 @@ class TestT1C3352gReassembly:
         assert self.last_result[DATA_BATTERY_VOLTAGE] == 3654
 
     @pytest.mark.asyncio
+    async def test_charging_state_from_0303(self):
+        """0303 byte 0 = 0x01 (OCLEANY3M on the charger, 2026-12-13) → charging."""
+        await self._run_poll(self._make_client_firing_notifications(bytes.fromhex("0303010e61170d00")))
+        assert self.last_result["charging"] is True
+
+    @pytest.mark.asyncio
+    async def test_not_charging_state_from_0303(self):
+        """0303 byte 0 = 0x02 (same brush off the charger) → not charging."""
+        await self._run_poll(self._make_client_firing_notifications(bytes.fromhex("0303020e3c170d00")))
+        assert self.last_result["charging"] is False
+
+    def test_charging_is_not_persisted(self):
+        """Charging is a live state: a poll without a 0303 reply must not reuse an old value."""
+        from custom_components.oclean_ble.coordinator import _PERSISTENT_KEYS
+
+        assert "charging" not in _PERSISTENT_KEYS
+
+    @pytest.mark.asyncio
     async def test_single_record_multi_packet(self):
         """count=1 record split across multiple 20-byte packets → 1 session imported."""
         record = _make_c3352g_record_bytes(month=3, day=9, hour=8, minute=30, second=0, duration=120, score=80)
