@@ -92,6 +92,7 @@ from .const import (
     DIS_SW_REV_UUID,
     DOMAIN,
     EVENT_BRUSH_SESSION,
+    INLINE_STORE_CLEAR_MODELS,
     MAX_SESSION_PAGES,
     OCLEANY3M_SCHEMES,
     READ_NOTIFY_CHAR_UUID,
@@ -1364,6 +1365,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         return merged
 
+    def _inline_store_clear_due(self, collected: dict[str, Any], all_sessions: list[dict[str, Any]]) -> bool:
+        """True when an X Ultra 20 count-0 reply carried a session to clear."""
+        model_id = str(self._last_raw.get(DATA_MODEL_ID) or collected.get(DATA_MODEL_ID) or "")
+        return model_id in INLINE_STORE_CLEAR_MODELS and bool(all_sessions)
+
     async def _clear_stored_sessions(
         self,
         collected: dict[str, Any],
@@ -1380,6 +1386,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         * every announced record arrived (a timed-out stream is kept), and
         * the newest received session is imported (``_last_session_ts``).
 
+        X Ultra 20 (``INLINE_STORE_CLEAR_MODELS``): the header count is always 0
+        and the reply carries the oldest stored session. It is cleared when that
+        session arrived in this poll and is imported.
+
         0202 deletes every stored session, so one finished in the few seconds
         between the two connections would be lost.
 
@@ -1389,8 +1399,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         """
         stored = int(collected.get(DATA_STORED_SESSIONS) or 0)
         if stored <= 0:
-            return False
-        if not stream_complete:
+            if not self._inline_store_clear_due(collected, all_sessions):
+                return False
+            stored = 1
+        elif not stream_complete:
             self._log.info("clear stored sessions: skipped, the brush sent fewer than %d record(s)", stored)
             return False
         newest = max((int(s.get(DATA_LAST_BRUSH_TIME) or 0) for s in all_sessions), default=0)

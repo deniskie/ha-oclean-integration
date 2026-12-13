@@ -255,3 +255,5 @@ The official app does **not** read bytes 1-2 of the 0303 STATE response: every h
 ### Stored sessions = `*B#` record count
 
 The record count in the 0307 `*B#` header is the number of sessions the brush still stores (`stored_sessions`, diagnostic). In the logs it grows across days (14 → 15 → 17) and drops after the app syncs (it sends `0202`). A count of 0 always arrives with the 13-byte last-session record or `0xFF` filler. OCLEANX20/V1a (inline mode) always report 0. Fewer parsed records than the count means the stream timed out, not a wrong count.
+
+**X Ultra 20 store clear.** OCLEANX20 / OCLEANV1a / OCLEANV20 answer `0307` with count 0 plus the **oldest** session still stored, so every poll shows the same session until the store is cleared. With `clear_after_import` on, `_clear_stored_sessions` also sends `0202` for a count-0 reply when the model is in `INLINE_STORE_CLEAR_MODELS` (only `OCLEANV20`) and the session arrived this poll and is imported. No dock check: like the `*B#` path, a session finished in the seconds between the poll and the `0202` connection would be lost. Not confirmed on hardware yet; two sessions between polls show only the first.
