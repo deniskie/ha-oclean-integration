@@ -396,3 +396,44 @@ def has_device_brush_head(model_id: str | None) -> bool:
     nothing. Unknown models keep the device counter.
     """
     return model_id not in NO_BRUSH_HEAD_MAX_MODELS
+
+
+#: Device switches per APK 4.0.8 handler (i/a.java + i/d.java):
+#: g/e mode 0 (Y3P, Y3PD, 0001), g/g (0003, 000A) and g/i mode 0 (0004, 000B)
+#: send 0222 brush pause, 0223 lift to wake and 0209 wake-up mode; g/i mode 1
+#: (Y3 / Y3M family, R3L) and every g/f mode (A1-A1d, Y5, 0002) send only 0209;
+#: g/e mode 1 (A1e/A1f) sends none. Newer models without an APK handler
+#: (OCLEANX20, OCLEANV1a, OCLEANV20) and the SE (OCLEANY2) get none.
+_ALL_DEVICE_SWITCHES = frozenset({"brush_pause", "raise_wake", "wake_up_mode"})
+_WAKE_UP_MODE_ONLY = frozenset({"wake_up_mode"})
+ALL_DEVICE_SWITCH_MODELS: frozenset[str] = frozenset({"OCLEANY3P", "OCLEANY3PD", "OCLEANY3PB", "OCLEANY3X"})
+ALL_DEVICE_SWITCH_CODES: frozenset[str] = frozenset({"0001", "0003", "000A", "0004", "000B"})
+WAKE_UP_MODE_MODELS: frozenset[str] = frozenset(
+    {
+        "OCLEANY3",
+        "OCLEANY3S",
+        "OCLEANY3T",
+        "OCLEANY3M",
+        "OCLEANY3MH",
+        "OCLEANY3MT",
+        "OCLEANY3MTN",
+        "OCLEANY3MN",
+        "OCLEANY3N",
+        "OCLEANY3MD",
+        "OCLEANY3D",
+        "OCLEANY3D1",
+        "OCLEANY3D2",
+        "OCLEANR3L",
+        "OCLEANY5",
+    }
+    | A1_RECORD_MODELS
+)
+
+
+def device_switch_keys(model_id: str | None, hw_revision: str | None) -> frozenset[str]:
+    """Device switches (brush pause / lift to wake / wake-up mode) this brush's app handler sends."""
+    if model_id in ALL_DEVICE_SWITCH_MODELS or hh_device_code(hw_revision) in ALL_DEVICE_SWITCH_CODES:
+        return _ALL_DEVICE_SWITCHES
+    if model_id in WAKE_UP_MODE_MODELS:
+        return _WAKE_UP_MODE_ONLY
+    return frozenset()

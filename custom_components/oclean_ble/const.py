@@ -201,6 +201,15 @@ CMD_SET_BRUSH_SCHEME_CONT = bytes.fromhex("020B")  # packet 2 header (MTU split 
 CMD_AREA_REMIND = bytes.fromhex("020D")  # + 0x01 (on) / 0x00 (off)
 # Over-pressure alert command (C3376s.G0, OcleanBleManager.setOverPressure)
 CMD_OVER_PRESSURE = bytes.fromhex("0212")  # + 0x01 (on) / 0x00 (off)
+# Device switches on the app's device page (APK 4.0.8 OcleanBleManager ->
+# g.d.q0 / N0 / m0, DeviceInfoPageImpl.java:316/329/381):
+#   setBrushPause     -> 0222 + 01/00  "Toothbrush paused"          (0302 byte 1)
+#   setRaiseWake      -> 0223 + 01/00  "Lift toothbrush to wake up" (0302 byte 2)
+#   setRunningPattern -> 0209 + 01/EC  "Wake-up mode"               (0302 byte 12, off = 0xEC)
+CMD_BRUSH_PAUSE = bytes.fromhex("0222")
+CMD_RAISE_WAKE = bytes.fromhex("0223")
+CMD_WAKE_UP_MODE = bytes.fromhex("0209")
+WAKE_UP_MODE_OFF = 0xEC  # 236: the app's "off" byte for 0209 and the 0302 byte 12 readback
 # Brush head limit command (mo5345x, OcleanBleManager.setRunningHeadMaxTime)
 # + uint16 minutes of brushing: big-endian on every TYPE1 handler (g/e, g/g, g/i), little-endian on
 # OCLEANY5 (g/f mode 2) - see DeviceProtocol.brush_head_max_little_endian.
@@ -231,6 +240,9 @@ DATA_BRUSH_MODE = "brush_mode"  # int: active programme (pNum) from the 0302 set
 DATA_BRUSH_HEAD_MAX_MINUTES = "brush_head_max_days"
 DATA_AREA_REMIND = "area_remind"  # bool: zone reminder switch from the 0302 settings frame (data byte 23)
 DATA_OVER_PRESSURE = "over_pressure"  # bool: over-pressure alert from the 0302 settings frame (data byte 22)
+DATA_BRUSH_PAUSE = "brush_pause"  # bool: 0302 data byte 1 (0222)
+DATA_RAISE_WAKE = "raise_wake"  # bool: 0302 data byte 2 (0223)
+DATA_WAKE_UP_MODE = "wake_up_mode"  # bool: 0302 data byte 12 != 0xEC (0209)
 DATA_BATTERY_UPDATED = "battery_updated"  # Unix timestamp of the last real battery reading
 # Battery voltage in mV: 0303 STATE bytes 1-2 (big-endian). Not read by the app;
 # identified from logs (rises with byte 3 across all devices, 3632 mV @ 22 % to 4250 mV @ 100 %).

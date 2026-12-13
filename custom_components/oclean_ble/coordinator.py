@@ -51,6 +51,7 @@ from .const import (
     CLEAR_RUNNING_DATA_ACK_TIMEOUT,
     CMD_AREA_REMIND,
     CMD_BRUSH_HEAD_MAX,
+    CMD_BRUSH_PAUSE,
     CMD_CALIBRATE_TIME_PREFIX,
     CMD_CALIBRATE_TIME_T1_PREFIX,
     CMD_CLEAR_BRUSH_HEAD,
@@ -58,15 +59,18 @@ from .const import (
     CMD_OVER_PRESSURE,
     CMD_QUERY_DEVICE_SETTINGS,
     CMD_QUERY_RUNNING_DATA_NEXT,
+    CMD_RAISE_WAKE,
     CMD_SET_BINDING_SUCCESS,
     CMD_SET_BRUSH_SCHEME,
     CMD_SET_BRUSH_SCHEME_CONT,
+    CMD_WAKE_UP_MODE,
     DATA_AREA_REMIND,
     DATA_BATTERY,
     DATA_BATTERY_UPDATED,
     DATA_BATTERY_VOLTAGE,
     DATA_BRUSH_HEAD_MAX_MINUTES,
     DATA_BRUSH_HEAD_USAGE,
+    DATA_BRUSH_PAUSE,
     DATA_HW_REVISION,
     DATA_LAST_BRUSH_AREAS,
     DATA_LAST_BRUSH_COVERAGE,
@@ -85,8 +89,10 @@ from .const import (
     DATA_LAST_POLL,
     DATA_MODEL_ID,
     DATA_OVER_PRESSURE,
+    DATA_RAISE_WAKE,
     DATA_STORED_SESSIONS,
     DATA_SW_VERSION,
+    DATA_WAKE_UP_MODE,
     DIS_HW_REV_UUID,
     DIS_MODEL_UUID,
     DIS_SW_REV_UUID,
@@ -100,6 +106,7 @@ from .const import (
     RESP_DEVICE_SETTINGS,
     SCHEMES_BY_MODEL,
     STORAGE_VERSION,
+    WAKE_UP_MODE_OFF,
     WRITE_CHAR_UUID,
 )
 from .models import OcleanDeviceData
@@ -132,6 +139,13 @@ from .protocol import (
 from .statistics import import_new_sessions
 
 _LOGGER = logging.getLogger(__name__)
+
+# Device switch key -> write command (value byte appended in async_set_device_switch).
+_DEVICE_SWITCH_COMMANDS: dict[str, bytes] = {
+    DATA_BRUSH_PAUSE: CMD_BRUSH_PAUSE,
+    DATA_RAISE_WAKE: CMD_RAISE_WAKE,
+    DATA_WAKE_UP_MODE: CMD_WAKE_UP_MODE,
+}
 
 # Standard BLE CCCD descriptor UUID (Client Characteristic Configuration Descriptor).
 # Writing 0x0000 disables notifications/indications on the device side, clearing any
@@ -590,6 +604,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         # User-controlled device settings (write-only; state persisted locally).
         self._area_remind: bool | None = None
+        # Brush pause / lift to wake / wake-up mode: last written or read-back state.
+        self._device_switches: dict[str, bool | None] = dict.fromkeys(_DEVICE_SWITCH_COMMANDS)
         self._over_pressure: bool | None = None
         self._brush_head_max_minutes: int | None = None
         # Today's total brushing time for the Duration Rating (APK daily timeLongRatio).
@@ -844,6 +860,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self._area_remind = collected.pop(DATA_AREA_REMIND)
         if DATA_OVER_PRESSURE in collected:
             self._over_pressure = collected.pop(DATA_OVER_PRESSURE)
+        for key in _DEVICE_SWITCH_COMMANDS:
+            if key in collected:
+                self._device_switches[key] = collected.pop(key)
         if DATA_BRUSH_HEAD_MAX_MINUTES in collected:
             raw = collected.pop(DATA_BRUSH_HEAD_MAX_MINUTES)
             if BRUSH_HEAD_MAX_MINUTES_MIN <= raw <= BRUSH_HEAD_MAX_MINUTES_MAX:
@@ -907,6 +926,30 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         await self._run_ble_action("area remind write", _action)
         self._area_remind = enabled
+        await self._save_store()
+
+    def device_switch(self, key: str) -> bool | None:
+        """State of a device switch (brush pause / lift to wake / wake-up mode), None if unknown."""
+        return self._device_switches.get(key)
+
+    async def async_set_device_switch(self, key: str, enabled: bool) -> None:
+        """Connect and write a device switch (0222 / 0223 / 0209) to the brush.
+
+        Frames as the app builds them (APK 4.0.8 g/e, g/g, g/i, g/f): 0222 and
+        0223 take 01/00; 0209 takes 01 for on and 0xEC (236) for off. The state
+        is persisted and corrected by the next 0302 readback.
+        """
+        if key not in _DEVICE_SWITCH_COMMANDS:
+            raise ValueError(f"unknown device switch {key!r}")
+        off = WAKE_UP_MODE_OFF if key == DATA_WAKE_UP_MODE else 0x00
+        cmd = _DEVICE_SWITCH_COMMANDS[key] + bytes([0x01 if enabled else off])
+
+        async def _action(client: BleakClient) -> None:
+            await self._write_standalone(client, cmd)
+            self._log.info("%s set to %s", key, enabled)
+
+        await self._run_ble_action(f"{key} write", _action)
+        self._device_switches[key] = enabled
         await self._save_store()
 
     async def async_set_over_pressure(self, enabled: bool) -> None:
@@ -1150,6 +1193,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 self._new_session_baseline_ts = fallback or int(time.time())
             self._area_remind = stored.get("area_remind")
             self._over_pressure = stored.get("over_pressure")
+            stored_switches = stored.get("device_switches") or {}
+            for key in _DEVICE_SWITCH_COMMANDS:
+                self._device_switches[key] = stored_switches.get(key)
             self._brush_head_max_minutes = stored.get("brush_head_max_days")
             self._daily_brush_date = stored.get("daily_brush_date")
             self._daily_brush_seconds = stored.get("daily_brush_seconds", 0)
@@ -1212,6 +1258,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 "last_session_ts": self._last_session_ts,
                 "area_remind": self._area_remind,
                 "over_pressure": self._over_pressure,
+                "device_switches": self._device_switches,
                 "brush_head_max_days": self._brush_head_max_minutes,
                 "daily_brush_date": self._daily_brush_date,
                 "daily_brush_seconds": self._daily_brush_seconds,

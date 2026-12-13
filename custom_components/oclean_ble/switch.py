@@ -9,9 +9,17 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import CONF_DEVICE_NAME, CONF_MAC_ADDRESS, DOMAIN
+from .const import (
+    CONF_DEVICE_NAME,
+    CONF_MAC_ADDRESS,
+    DATA_BRUSH_PAUSE,
+    DATA_RAISE_WAKE,
+    DATA_WAKE_UP_MODE,
+    DOMAIN,
+)
 from .coordinator import OcleanCoordinator
 from .entity import OcleanEntity
+from .protocol import device_switch_keys
 
 # The toothbrush accepts only ONE GATT connection at a time; serialise entity
 # actions so two concurrent writes cannot race for the single BLE slot.
@@ -28,6 +36,30 @@ SWITCH_DESCRIPTIONS: tuple[SwitchEntityDescription, ...] = (
         key="over_pressure",
         name="Over-Pressure Alert",
         icon="mdi:alert-circle-outline",
+    ),
+)
+
+# Settings from the app's device page, offered only where the brush's app
+# handler sends the command (protocol.device_switch_keys). State is read back
+# from the 0302 settings frame on every poll.
+DEVICE_SWITCH_DESCRIPTIONS: tuple[SwitchEntityDescription, ...] = (
+    SwitchEntityDescription(
+        key=DATA_BRUSH_PAUSE,
+        name="Brush Pause",
+        icon="mdi:pause-circle-outline",
+        entity_category=EntityCategory.CONFIG,
+    ),
+    SwitchEntityDescription(
+        key=DATA_RAISE_WAKE,
+        name="Lift to Wake",
+        icon="mdi:gesture-swipe-up",
+        entity_category=EntityCategory.CONFIG,
+    ),
+    SwitchEntityDescription(
+        key=DATA_WAKE_UP_MODE,
+        name="Wake-up Mode",
+        icon="mdi:power-sleep",
+        entity_category=EntityCategory.CONFIG,
     ),
 )
 
@@ -53,6 +85,9 @@ async def async_setup_entry(
         if entity_id is not None:
             registry.async_remove(entity_id)
     async_add_entities(OcleanSwitch(coordinator, description, mac, device_name) for description in SWITCH_DESCRIPTIONS)
+    async_add_entities(
+        OcleanDeviceSwitch(coordinator, description, mac, device_name) for description in DEVICE_SWITCH_DESCRIPTIONS
+    )
 
 
 class OcleanSwitch(OcleanEntity, SwitchEntity):
@@ -99,3 +134,35 @@ class OcleanSwitch(OcleanEntity, SwitchEntity):
         setter = self._KEY_TO_SETTER.get(self.entity_description.key)
         if setter:
             await getattr(self.coordinator, setter)(False)
+
+
+class OcleanDeviceSwitch(OcleanEntity, SwitchEntity):
+    """Brush pause / lift to wake / wake-up mode, read back from the 0302 settings frame."""
+
+    def __init__(
+        self,
+        coordinator: OcleanCoordinator,
+        description: SwitchEntityDescription,
+        mac: str,
+        device_name: str,
+    ) -> None:
+        super().__init__(coordinator, mac, device_name, description.key)
+        self.entity_description = description
+
+    @property
+    def available(self) -> bool:
+        """Unavailable on models whose app handler does not send this command."""
+        if not super().available:
+            return False
+        data = self.coordinator.data
+        return self.entity_description.key in device_switch_keys(data.model_id, data.hw_revision)
+
+    @property
+    def is_on(self) -> bool | None:
+        return self.coordinator.device_switch(self.entity_description.key)
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.coordinator.async_set_device_switch(self.entity_description.key, True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.coordinator.async_set_device_switch(self.entity_description.key, False)

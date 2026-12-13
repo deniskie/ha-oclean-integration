@@ -71,6 +71,15 @@
       },
       "over_pressure": {
         "name": "Überdruck-Warnung"
+      },
+      "brush_pause": {
+        "name": "Putzpause"
+      },
+      "raise_wake": {
+        "name": "Anheben zum Aufwecken"
+      },
+      "wake_up_mode": {
+        "name": "Aufweck-Modus"
       }
     },
     "number": {

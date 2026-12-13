@@ -71,6 +71,15 @@
       },
       "over_pressure": {
         "name": "Alerta de sobrepresión"
+      },
+      "brush_pause": {
+        "name": "Pausa de cepillado"
+      },
+      "raise_wake": {
+        "name": "Levantar para activar"
+      },
+      "wake_up_mode": {
+        "name": "Modo de activación"
       }
     },
     "number": {
