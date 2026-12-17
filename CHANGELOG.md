@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Oclean SE (OCLEANY2): sessions are read.** Its `*B#` records are 40 bytes with a big-endian Unix timestamp (the Air 1 layout shifted by 2 bytes), not the 42-byte X layout, so every record was rejected and Duration, Score, Last Session and Last Scheme stayed unknown. Score is computed locally as for the Air 1. Confirmed from a device log (FW 1.0.0.7, Rev.D).
+- **Oclean SE: the brush clock is no longer reset on every poll.** TYPE1's `0201` + datetime set the SE clock back to its factory default (2016-05-27), so sessions got that date. The SE now gets a Unix-timestamp calibration (`020E`, then `0201` + timestamp); the clock read back from the 0302 reply (bytes 0-3) decides which one is kept. Sessions still dated before 2020 are skipped.
+- **Oclean SE: no brush-scheme select.** It offered the Oclean X programmes (pNum 72-89); the SE uses its own family (21-50) and did not acknowledge the packets.
+
 ## [v1.7.0b2] – 2026-12-13 (beta)
 
 ### New

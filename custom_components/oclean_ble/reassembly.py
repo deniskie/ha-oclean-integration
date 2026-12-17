@@ -20,14 +20,16 @@ from typing import Any
 
 from .const import RESP_DEVICE_SETTINGS
 from .parser import (
+    SE_RECORD_SIZE,
     T1_C3352G_RECORD_SIZE,
     parse_a1_record,
+    parse_se_record,
     parse_t1_c3352g_record,
     parse_t1_c3385w0_record,
     parse_y3p_stream_record,
     split_t1_records,
 )
-from .protocol import A1_RECORD_MODELS
+from .protocol import A1_RECORD_MODELS, is_se_model
 
 RecordParser = Callable[..., dict[str, Any]]
 
@@ -40,6 +42,11 @@ def is_t1_header(data: bytes) -> bool:
     return len(data) >= 8 and data[:2] == b"\x03\x07" and data[2:5] == T1_MAGIC
 
 
+def record_size_for_model(model_id: str | None) -> int:
+    """Full *B# record size: 40 bytes for the Oclean SE, 42 for every other model."""
+    return SE_RECORD_SIZE if is_se_model(model_id) else T1_C3352G_RECORD_SIZE
+
+
 def select_t1_parser(model_id: str | None, first_record: bytes) -> tuple[RecordParser | None, str]:
     """Pick the record parser for a *B# page from the model and its first bytes.
 
@@ -49,6 +56,9 @@ def select_t1_parser(model_id: str | None, first_record: bytes) -> tuple[RecordP
     see :func:`resolve_undated_parser`.
     """
     model = str(model_id or "")
+    if is_se_model(model_id):
+        # Oclean SE: 40-byte records with a big-endian Unix timestamp.
+        return parse_se_record, "SE (40-byte Unix)"
     if model_id in A1_RECORD_MODELS:
         # Air 1 family: own record layout (APK g/f mode 1, issue #162).
         return parse_a1_record, "A1"
@@ -87,6 +97,7 @@ class T1StreamAssembler:
         self.src: str | None = None
         self.allow_short = True
         self.parse_fn: RecordParser | None = parse_t1_c3385w0_record
+        self.record_size = T1_C3352G_RECORD_SIZE
 
     def start(
         self,
@@ -95,10 +106,12 @@ class T1StreamAssembler:
         src: str | None,
         allow_short: bool,
         parse_fn: RecordParser | None,
+        record_size: int = T1_C3352G_RECORD_SIZE,
     ) -> None:
         """Begin a stream from a header with *count* records and *inline* bytes."""
         self.buf = bytearray(inline)
-        self.expected = count * T1_C3352G_RECORD_SIZE
+        self.record_size = record_size
+        self.expected = count * record_size
         self.count = count
         self.src = src
         self.allow_short = allow_short
@@ -120,12 +133,12 @@ class T1StreamAssembler:
 
     def records(self) -> list[bytes]:
         """Complete records in the buffer; an incomplete trailing fragment is dropped."""
-        return split_t1_records(bytes(self.buf), allow_short=self.allow_short)
+        return split_t1_records(bytes(self.buf), allow_short=self.allow_short, record_size=self.record_size)
 
     def is_complete(self) -> bool:
         """All bytes or all records arrived.
 
-        Short records (issue #154) make the stream shorter than count × 42, so
+        Short records (issue #154) make the stream shorter than count × record size, so
         the record count is checked as well.
         """
         return len(self.buf) >= self.expected or len(self.records()) >= self.count
@@ -138,6 +151,7 @@ class T1StreamAssembler:
         self.buf = bytearray()
         self.expected = 0
         self.parse_fn = parse_t1_c3385w0_record
+        self.record_size = T1_C3352G_RECORD_SIZE
         return records, parse_fn, count
 
 

@@ -35,7 +35,7 @@ Connects via Bluetooth every 5 minutes (configurable), reads your brushing sessi
 | Oclean X Pro 20 | OCLEANX20 | ⚠️ Partial | Time and duration confirmed; further fields pending. |
 | Oclean X Ultra | OCLEANV1a | ⚠️ Partial | Battery, time, duration and programme confirmed; score and zones pending (issue #81). |
 | Oclean X Ultra 20 | OCLEANV20 | ⚠️ Partial | Same family as the X Ultra; no device log yet (issue #134). |
-| Oclean SE | OCLEANY2 | ⚠️ Partial | Firmware below 1.0.0.4 is not supported (issue #141). |
+| Oclean SE | OCLEANY2 | ⚠️ Partial | Time, duration, programme and pressure confirmed (FW 1.0.0.7); score computed like the app does for the Air 1. No tooth zones. Brush-scheme select not offered. Firmware below 1.0.0.4 is not supported (issue #141). |
 | Oclean Air 1 variants | OCLEANA1a–f | ⚠️ Partial | Same protocol as the Air 1; OCLEANA1a confirmed (issue #162), the others untested. |
 | Other Oclean models | – | ⚠️ Unknown | Polled with the standard X-series protocol automatically; a warning in the log asks you to report the model. Please [open an issue](#contributing--feedback). |
 
