@@ -22,6 +22,7 @@ from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -64,6 +65,8 @@ from .const import (
     CMD_SET_BRUSH_SCHEME,
     CMD_SET_BRUSH_SCHEME_CONT,
     CMD_WAKE_UP_MODE,
+    DAILY_POLL_MAX_RETRIES,
+    DAILY_POLL_RETRY_INTERVAL_S,
     DATA_AREA_REMIND,
     DATA_BATTERY,
     DATA_BATTERY_UPDATED,
@@ -413,6 +416,20 @@ def _parse_poll_windows(windows_str: str) -> list[tuple[_dtime, _dtime]]:
     return result[:3]  # honour the "up to 3 windows" promise
 
 
+def _parse_daily_poll_time(value: str | None) -> _dtime | None:
+    """Parse "HH:MM" / "HH:MM:SS" into a time; empty or invalid -> None."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    for fmt in ("%H:%M:%S", "%H:%M"):
+        try:
+            return datetime.datetime.strptime(value, fmt).time()
+        except ValueError:
+            continue
+    _LOGGER.warning("Oclean: invalid daily poll time %r – using the poll interval", value)
+    return None
+
+
 def _in_window(start: _dtime, end: _dtime, now: _dtime) -> bool:
     """Return True if *now* falls within [start, end].
 
@@ -564,7 +581,12 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         poll_windows: str = "",
         post_brush_cooldown_h: int = 0,
         clear_after_import: bool = False,
+        daily_poll_time: str = "",
     ) -> None:
+        # Daily mode: no interval; polls are triggered by async_daily_poll().
+        self._daily_poll_time: _dtime | None = _parse_daily_poll_time(daily_poll_time)
+        if self._daily_poll_time is not None:
+            update_interval = 0
         super().__init__(
             hass,
             _LOGGER,
@@ -641,6 +663,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         self._cooldown_until: float = 0.0
         # Send 0202 (clearRunningDate) once the brush's stored sessions are imported.
         self._clear_after_import: bool = clear_after_import
+        # Daily mode retry state (cancel callback of the pending retry, attempts so far).
+        self._daily_retry_unsub: Callable[[], None] | None = None
+        self._daily_retries: int = 0
 
     # ------------------------------------------------------------------
     # DataUpdateCoordinator interface
@@ -1135,6 +1160,52 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 return f"outside poll windows ({windows_str})"
 
         return None
+
+    @property
+    def daily_poll_time(self) -> _dtime | None:
+        """Time of the scheduled daily poll, or None when the interval is used."""
+        return self._daily_poll_time
+
+    async def async_daily_poll(self, _now: Any = None) -> None:
+        """Scheduled daily poll (time-change listener); starts a fresh retry cycle."""
+        self._cancel_daily_retry()
+        self._daily_retries = 0
+        await self._daily_attempt()
+
+    async def _daily_retry(self, _now: Any) -> None:
+        self._daily_retry_unsub = None
+        await self._daily_attempt()
+
+    async def _daily_attempt(self) -> None:
+        """Poll once; if the brush is not reachable, retry every 15 min (8x)."""
+        await self.async_poll_now()
+        if self.last_poll_successful:
+            self._daily_retries = 0
+            return
+        if self._daily_retries >= DAILY_POLL_MAX_RETRIES:
+            self._log.warning(
+                "daily poll failed %d times – next attempt at the scheduled time tomorrow",
+                self._daily_retries + 1,
+            )
+            self._daily_retries = 0
+            return
+        self._daily_retries += 1
+        self._log.info(
+            "daily poll failed (brush not reachable) – retry %d/%d in %d min",
+            self._daily_retries,
+            DAILY_POLL_MAX_RETRIES,
+            DAILY_POLL_RETRY_INTERVAL_S // 60,
+        )
+        self._daily_retry_unsub = async_call_later(self.hass, DAILY_POLL_RETRY_INTERVAL_S, self._daily_retry)
+
+    def _cancel_daily_retry(self) -> None:
+        if self._daily_retry_unsub is not None:
+            self._daily_retry_unsub()
+            self._daily_retry_unsub = None
+
+    def async_shutdown_daily(self) -> None:
+        """Cancel a pending daily retry (entry unload)."""
+        self._cancel_daily_retry()
 
     async def async_poll_now(self) -> None:
         """User-requested poll: bypass window/cooldown restrictions once.

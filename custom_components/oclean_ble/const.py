@@ -118,6 +118,13 @@ CONF_WINDOW_COUNT = "window_count"  # int 0-3: how many poll windows the user wa
 CONF_WINDOW_START = "window_start"  # str "HH:MM:SS": start time in a per-window step
 CONF_WINDOW_END = "window_end"  # str "HH:MM:SS": end time in a per-window step
 DEFAULT_POST_BRUSH_COOLDOWN = 0
+# Daily poll: one scheduled poll per day at a fixed time instead of the interval.
+CONF_DAILY_POLL = "daily_poll"  # bool
+CONF_DAILY_POLL_TIME = "daily_poll_time"  # str "HH:MM[:SS]" (local time)
+DEFAULT_DAILY_POLL_TIME = "23:00:00"
+# A failed daily poll (brush out of range) is retried this often, this many times.
+DAILY_POLL_RETRY_INTERVAL_S = 15 * 60
+DAILY_POLL_MAX_RETRIES = 8
 
 # Coordinator data keys
 DATA_BATTERY = "battery"

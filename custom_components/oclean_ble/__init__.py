@@ -15,14 +15,18 @@ from homeassistant.const import Platform
 from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.event import async_track_time_change
 
 from .const import (
     CONF_CLEAR_AFTER_IMPORT,
+    CONF_DAILY_POLL,
+    CONF_DAILY_POLL_TIME,
     CONF_DEVICE_NAME,
     CONF_MAC_ADDRESS,
     CONF_POLL_INTERVAL,
     CONF_POLL_WINDOWS,
     CONF_POST_BRUSH_COOLDOWN,
+    DEFAULT_DAILY_POLL_TIME,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_POST_BRUSH_COOLDOWN,
     DOMAIN,
@@ -151,6 +155,24 @@ def _stop_listener(listener: logging.handlers.QueueListener) -> None:
         handler.close()
 
 
+def _daily_poll_time_option(entry: ConfigEntry) -> str:
+    """Configured daily poll time ("HH:MM:SS"), or "" when the interval is used."""
+    if not entry.options.get(CONF_DAILY_POLL):
+        return ""
+    return str(entry.options.get(CONF_DAILY_POLL_TIME, DEFAULT_DAILY_POLL_TIME))
+
+
+def _schedule_daily_poll(hass: HomeAssistant, entry: ConfigEntry, coordinator: OcleanCoordinator) -> None:
+    """Daily mode: one scheduled poll per day (plus retries) instead of the interval."""
+    t = coordinator.daily_poll_time
+    if t is None:
+        return
+    entry.async_on_unload(
+        async_track_time_change(hass, coordinator.async_daily_poll, hour=t.hour, minute=t.minute, second=t.second)
+    )
+    entry.async_on_unload(coordinator.async_shutdown_daily)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Oclean from a config entry."""
     await _attach_file_handler(hass)
@@ -168,6 +190,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     clear_after_import = bool(
         entry.options.get(CONF_CLEAR_AFTER_IMPORT, entry.data.get(CONF_CLEAR_AFTER_IMPORT, False))
     )
+    daily_poll_time = _daily_poll_time_option(entry)
 
     _LOGGER.info(
         "Oclean integration v%s starting: mac=%s name=%s (HA %s)",
@@ -177,11 +200,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         HA_VERSION,
     )
     _LOGGER.debug(
-        "Oclean config: poll_interval=%s poll_windows=%r post_brush_cooldown_h=%d clear_after_import=%s",
+        "Oclean config: poll_interval=%s poll_windows=%r post_brush_cooldown_h=%d clear_after_import=%s daily_poll=%s",
         f"{poll_interval}s" if poll_interval > 0 else "manual (disabled)",
         poll_windows or "(none)",
         post_brush_cooldown_h,
         clear_after_import,
+        daily_poll_time or "off",
     )
 
     coordinator = OcleanCoordinator(
@@ -192,7 +216,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         poll_windows=poll_windows,
         post_brush_cooldown_h=post_brush_cooldown_h,
         clear_after_import=clear_after_import,
+        daily_poll_time=daily_poll_time,
     )
+
+    _schedule_daily_poll(hass, entry, coordinator)
 
     # Register coordinator and set up platforms *before* the first poll so that
     # the poll service and all entities always exist, even when the device is

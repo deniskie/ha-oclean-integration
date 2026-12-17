@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Poll once a day** option: one scheduled poll at a chosen time instead of the interval, retried every 15 min (up to 8 times) while the brush is out of range. Fewer connections save the brush battery; *Update Now* still polls at once.
+
 ## [v1.7.0b2] – 2026-12-13 (beta)
 
 ### New

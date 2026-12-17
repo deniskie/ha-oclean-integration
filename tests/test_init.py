@@ -488,3 +488,40 @@ class TestAsyncUnloadEntry:
 
         assert result is False
         assert entry.entry_id in hass.data[DOMAIN]
+
+
+class TestDailyPollSetup:
+    @patch("custom_components.oclean_ble._attach_file_handler", new_callable=AsyncMock)
+    @patch("custom_components.oclean_ble.async_track_time_change")
+    def test_daily_option_registers_time_listener(self, mock_track, mock_attach):
+        from homeassistant.config_entries import ConfigEntry
+
+        hass = _make_hass()
+        entry = ConfigEntry(
+            data={CONF_MAC_ADDRESS: "AA:BB:CC:DD:EE:FF", CONF_DEVICE_NAME: "Oclean"},
+            options={"daily_poll": True, "daily_poll_time": "22:15:00"},
+            entry_id="daily",
+        )
+        with patch.object(
+            __import__("custom_components.oclean_ble.coordinator", fromlist=["x"]).OcleanCoordinator,
+            "async_refresh",
+            new_callable=AsyncMock,
+        ):
+            _run_setup(hass, entry)
+        coord = hass.data[DOMAIN]["daily"]
+        assert coord.update_interval is None
+        kwargs = mock_track.call_args.kwargs
+        assert (kwargs["hour"], kwargs["minute"], kwargs["second"]) == (22, 15, 0)
+
+    @patch("custom_components.oclean_ble._attach_file_handler", new_callable=AsyncMock)
+    @patch("custom_components.oclean_ble.async_track_time_change")
+    def test_daily_option_off_registers_nothing(self, mock_track, mock_attach):
+        hass = _make_hass()
+        entry = _make_entry("nodaily")
+        with patch.object(
+            __import__("custom_components.oclean_ble.coordinator", fromlist=["x"]).OcleanCoordinator,
+            "async_refresh",
+            new_callable=AsyncMock,
+        ):
+            _run_setup(hass, entry)
+        mock_track.assert_not_called()
