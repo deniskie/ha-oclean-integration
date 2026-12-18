@@ -13,7 +13,6 @@ from .const import (
     CONF_DEVICE_NAME,
     CONF_MAC_ADDRESS,
     DOMAIN,
-    OCLEANY3M_SCHEMES,
     SCHEMES_BY_MODEL,
     SIGNAL_PROGRAMS_UPDATED,
 )
@@ -38,9 +37,9 @@ def _schemes_for_model(
     if not model_id or not is_known_model(model_id):
         return None
     proto = protocol_for_model(model_id)
-    if proto is TYPE1:
-        return SCHEMES_BY_MODEL.get(model_id, OCLEANY3M_SCHEMES)
-    if proto is TYPE_Z1:
+    if proto in (TYPE1, TYPE_Z1):
+        # Only offer the select for models with their own confirmed list; never
+        # fall back to another family's presets (HACS review #15726).
         return SCHEMES_BY_MODEL.get(model_id)
     return None
 

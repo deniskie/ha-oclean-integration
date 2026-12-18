@@ -48,15 +48,18 @@ class TestSchemesForModel:
     def test_legacy_returns_none(self):
         assert _schemes_for_model("OCLEANA1") is None
 
-    def test_type1_default_returns_y3m_schemes(self):
-        # OCLEANY3M is the TYPE1 default
+    def test_y3m_returns_its_own_schemes(self):
+        # OCLEANY3M is explicitly mapped to its confirmed list.
         result = _schemes_for_model("OCLEANY3M")
         assert result is OCLEANY3M_SCHEMES
 
-    def test_type1_variants_return_y3m_schemes(self):
+    def test_type1_variants_without_own_list_return_none(self):
+        # No more Y3M fallback: a TYPE1 model without its own confirmed scheme
+        # list gets no select, so we never write another family's presets to it
+        # (HACS review #15726).
         for model in ("OCLEANY3MH", "OCLEANY3P", "OCLEANY3PD", "OCLEANX20", "OCLEANY3D"):
             result = _schemes_for_model(model)
-            assert result is OCLEANY3M_SCHEMES, f"{model} should use OCLEANY3M_SCHEMES"
+            assert result is None, f"{model} should not fall back to OCLEANY3M_SCHEMES"
 
     def test_ocleany3_returns_y3_schemes(self):
         assert _schemes_for_model("OCLEANY3") is OCLEANY3_SCHEMES
@@ -105,8 +108,9 @@ class TestAvailable:
     def test_available_for_y3m(self):
         assert _make_entity("OCLEANY3M").available
 
-    def test_available_for_y3p(self):
-        assert _make_entity("OCLEANY3P").available
+    def test_unavailable_for_y3p_without_own_list(self):
+        # Y3P has no confirmed scheme list of its own → no select (HACS review #15726).
+        assert not _make_entity("OCLEANY3P").available
 
     def test_available_for_ocleany3(self):
         assert _make_entity("OCLEANY3").available

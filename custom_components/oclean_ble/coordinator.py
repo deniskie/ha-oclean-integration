@@ -100,7 +100,6 @@ from .const import (
     EVENT_BRUSH_SESSION,
     INLINE_STORE_CLEAR_MODELS,
     MAX_SESSION_PAGES,
-    OCLEANY3M_SCHEMES,
     READ_NOTIFY_CHAR_UUID,
     RECEIVE_BRUSH_UUID,
     SCHEMES_BY_MODEL,
@@ -878,8 +877,14 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         """Connect to the device and sync the current time (see _calibrate_time).
 
         Called by the "Sync Time" button entity.
-        Raises BleakError if the device cannot be reached.
+        Raises BleakError if the device cannot be reached, ValueError if the model
+        (and thus the correct clock command) is not known yet.
         """
+        model_id = self.data.model_id if self.data else self._last_raw.get(DATA_MODEL_ID)
+        if not model_id:
+            # Don't guess the clock command before the model is known (HACS review
+            # #15726); the next poll reads the model and syncs the time anyway.
+            raise ValueError("Cannot sync time: device model not known yet")
 
         async def _action(client: BleakClient) -> None:
             subscribed: list[str] = []
@@ -1000,7 +1005,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         Raises ValueError for unknown pnums, BleakError on connection failure.
         """
         model_id = self.data.model_id if self.data else None
-        scheme_dict = SCHEMES_BY_MODEL.get(model_id or "", OCLEANY3M_SCHEMES)
+        scheme_dict = SCHEMES_BY_MODEL.get(model_id or "")
+        if scheme_dict is None:
+            # No confirmed scheme list for this model — never guess another
+            # family's presets (HACS review #15726).
+            raise ValueError(f"Brush schemes are not supported for model {model_id}")
         scheme = scheme_dict.get(pnum)
         if scheme is None:
             raise ValueError(f"Unknown scheme pnum {pnum} for model {model_id}")
@@ -1016,6 +1025,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         ceiling.  Raises ValueError on invalid input, BleakError on connection
         failure.
         """
+        model_id = self.data.model_id if self.data else None
+        if SCHEMES_BY_MODEL.get(model_id or "") is None:
+            # Only models with a confirmed scheme list accept programme writes;
+            # don't write to Air 1 / unrecognised brushes (HACS review #15726).
+            raise ValueError(f"Custom brush schemes are not supported for model {model_id}")
         validate_program_steps(steps)
         await self._async_write_scheme(pnum, f"custom-{pnum}", steps)
 
@@ -1712,11 +1726,22 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # shows whether the brush kept the time set by the previous poll.
         clock_probe = needs_clock_probe(self._last_raw.get(DATA_MODEL_ID))
         if clock_probe:
+            # Clock-probe models are always explicitly mapped, so the model/protocol
+            # is already known here and calibration uses the right command.
             subscribed = await self._subscribe_notifications(client, handler)
             await self._probe_device_clock(client, reply_received)
-        await self._calibrate_time(client)
-        await self._read_device_info_service(client, collected)
-        if not clock_probe:
+            await self._calibrate_time(client)
+            await self._read_device_info_service(client, collected)
+        else:
+            # Read the model BEFORE calibrating so the protocol is known and we never
+            # send a Type-0 clock command (020E) to a Type-1 brush on the first poll
+            # (HACS review #15726).  Skip calibration entirely while the model is
+            # still unknown.
+            await self._read_device_info_service(client, collected)
+            if collected.get(DATA_MODEL_ID) or self._last_raw.get(DATA_MODEL_ID):
+                await self._calibrate_time(client)
+            else:
+                self._log.debug("model still unknown – skipping time calibration this poll")
             subscribed = await self._subscribe_notifications(client, handler)
         await self._subscribe_battery_notifications(client, collected)
 
