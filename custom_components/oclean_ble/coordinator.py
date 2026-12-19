@@ -1514,6 +1514,19 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             with contextlib.suppress(Exception):
                 await client.disconnect()
 
+    def _is_stale_gatt_cache_error(self, client: BleakClient, err: Exception) -> bool:
+        """True when *err* means the host GATT cache lacks a characteristic (issue #216).
+
+        Only for an explicitly mapped model on a live connection: UNKNOWN tries
+        every characteristic on purpose, an unmapped model (TYPE1 fallback) may
+        really not have it, and after a disconnect bleak reports every
+        characteristic as "not found" because the service table is gone.
+        """
+        if self._protocol is UNKNOWN or not client.is_connected:
+            return False
+        model_id = self._dis_model_id or self._last_raw.get(DATA_MODEL_ID)
+        return is_known_model(model_id) and _is_char_not_found(err)
+
     async def _clear_gatt_cache(self, client: BleakClient) -> None:
         """Drop the host's cached GATT table so the next connect re-discovers it.
 
@@ -2663,9 +2676,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     err,
                     type(err).__name__,
                 )
-                # UNKNOWN tries every characteristic on purpose; for a mapped
-                # profile a missing one means a stale host cache (issue #216).
-                if self._protocol is not UNKNOWN and _is_char_not_found(err):
+                if self._is_stale_gatt_cache_error(client, err):
                     self._missing_query_chars.add(char_uuid)
                 continue
             if reply_received is not None and idx < len(commands) - 1:
