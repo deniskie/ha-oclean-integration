@@ -67,7 +67,24 @@ def test_format_hw_revision():
 def test_raw_coverage_matches_app_for_y3x_record():
     r = parse_t1_c3385w0_record(Y3X_RECORD, raw_area_seconds=True)
     assert r[DATA_LAST_BRUSH_COVERAGE] == 75
-    assert parse_t1_c3385w0_record(Y3X_RECORD)[DATA_LAST_BRUSH_COVERAGE] == 100  # normalised path unchanged
+    # Normalised by validDuration (115 s, not the 180 s programme): lli 5 and uri 7
+    # scale to 6.0 and 8.4 < 9, so this path also gives the app's 6/8.
+    assert parse_t1_c3385w0_record(Y3X_RECORD)[DATA_LAST_BRUSH_COVERAGE] == 75
+
+
+@pytest.mark.parametrize(
+    ("model", "hw", "threshold"),
+    [
+        ("OCLEANY3PB", "HH\x00\x03\x00\x04", 8),  # YD0003: a2/b.java:326-333
+        ("OCLEANY3PD", "Rev.D", 10),  # Y3PD: a2/b.java:318-325
+        ("OCLEANY3X", Y3X_HW, 9),
+        ("OCLEANY3M", None, 9),
+    ],
+)
+def test_coverage_threshold_per_app_profile(model, hw, threshold):
+    coordinator = _make_coordinator()
+    kwargs = coordinator._record_parse_kwargs({"model_id": model, DATA_HW_REVISION: hw})
+    assert kwargs["coverage_norm_threshold"] == threshold
 
 
 def test_gesture_power_can_be_omitted():
