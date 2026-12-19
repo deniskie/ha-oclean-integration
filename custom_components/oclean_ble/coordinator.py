@@ -1660,8 +1660,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         dispatched normally instead of shifting the records. A new *B# header
         restarts the reassembly, as ``w/b.e()`` does.
 
-        *reply_received* (optional) is set on every notification so
-        ``_send_query_commands`` can wait for one reply per command.
+        *reply_received* (optional) is set once a reply is complete so
+        ``_send_query_commands`` can wait for one reply per command. Like the
+        app (g/b.java keeps waiting while a packet posts ``state=false``), a
+        multi-packet '#' 0302 frame or *B# stream counts only once its last
+        packet arrived.
         """
         log = self._log  # capture for use in the closure
         stream = T1StreamAssembler()
@@ -1746,12 +1749,14 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             if stream.is_complete():
                 _flush_stream()
 
+        def _reply_complete() -> None:
+            if reply_received is not None:
+                reply_received.set()
+
         def handler(_sender: Any, raw: bytearray) -> None:
             data = bytes(raw)
             src = _sender_uuid(_sender)
             log.debug("notification raw: %s", data.hex())
-            if reply_received is not None:
-                reply_received.set()
 
             # --- Continuation packet for active *B# reassembly ---
             # While reassembly is active, every packet from the stream's
@@ -1770,6 +1775,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 log.debug("*B# continuation: +%d bytes (%d/%d)", len(data), len(stream.buf), stream.expected)
                 if stream.is_complete():
                     _flush_stream()
+                    _reply_complete()
                 return
 
             # --- '#'-framed 0302 settings reply (issue #154) ---
@@ -1780,6 +1786,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     log.debug("0302 '#' frame: expecting %d data bytes", settings.expected)
                 if frame is not None:
                     _accept_settings(frame)
+                    _reply_complete()
                 return
 
             # --- Normal notification dispatch ---
@@ -1791,8 +1798,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             # reassembly handles the data.
             if is_t1_header(data):
                 _start_stream(data, src, parsed)
+                if not stream.in_progress:
+                    _reply_complete()
                 return
             _accept(parsed)
+            _reply_complete()
 
         def flush_pending() -> None:
             """Flush any complete records buffered so far.
@@ -2576,8 +2586,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         subscriptions failed and a polling fallback will follow).
 
         With *reply_received* (set by the notification handler) each command
-        except the last waits up to BLE_COMMAND_REPLY_WAIT for a reply before
-        the next one is written, as the APK does (g/b.java).  Without the wait
+        except the last waits up to BLE_COMMAND_REPLY_WAIT for its complete
+        reply (all packets of a '#' 0302 frame) before the next one is written,
+        as the APK does (g/b.java).  Without the wait
         a late 0302 packet can interleave with the 0307 *B# stream (issue #172).
         """
         commands = self._protocol.query_commands
