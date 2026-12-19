@@ -145,13 +145,17 @@
           "poll_interval": "Poll interval (seconds)",
           "post_brush_cooldown": "Post-brush cooldown (hours)",
           "clear_after_import": "Delete sessions on the brush after import",
-          "window_count": "Number of brushing time windows"
+          "window_count": "Number of brushing time windows",
+          "daily_poll": "Poll once a day",
+          "daily_poll_time": "Daily poll time"
         },
         "data_description": {
           "poll_interval": "How often to poll the toothbrush over Bluetooth. Minimum 60 s. Set to 0 to disable automatic polling (manual only).",
           "post_brush_cooldown": "Pause polling for this many hours after a new brushing session is detected. Set to 0 to disable.",
           "clear_after_import": "After the sessions are saved in Home Assistant, delete them from the brush, as the Oclean app does after each sync. Turn off if you also use the Oclean app: it can then no longer fetch those sessions.",
-          "window_count": "Restrict polling to specific time windows (e.g. morning and evening brushing). Set to 0 to always poll."
+          "window_count": "Restrict polling to specific time windows (e.g. morning and evening brushing). Set to 0 to always poll.",
+          "daily_poll": "Connect to the brush only once a day at the time below (plus up to 8 retries every 15 min if it is out of range) instead of every poll interval. Fewer connections save the brush battery. 'Update Now' still polls immediately.",
+          "daily_poll_time": "Local time of the daily poll. Pick a time after your last brushing of the day, so the daily brushing total (Duration Rating) includes all of today's sessions."
         }
       },
       "window_1": {

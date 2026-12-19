@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### New
+
+- **Poll once a day** option: one scheduled poll at a chosen time instead of the interval, retried every 15 min (up to 8 times) while the brush is out of range. Fewer connections save the brush battery; *Update Now* still polls at once.
+
 ### Fixes
 
 - **Oclean SE (OCLEANY2): sessions are read.** Its `*B#` records are 40 bytes with a big-endian Unix timestamp (the Air 1 layout shifted by 2 bytes), not the 42-byte X layout, so every record was rejected and Duration, Score, Last Session and Last Scheme stayed unknown. Score is computed locally as for the Air 1. Confirmed from a device log (FW 1.0.0.7, Rev.D).

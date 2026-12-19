@@ -15,6 +15,8 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_CLEAR_AFTER_IMPORT,
+    CONF_DAILY_POLL,
+    CONF_DAILY_POLL_TIME,
     CONF_DEVICE_NAME,
     CONF_MAC_ADDRESS,
     CONF_POLL_INTERVAL,
@@ -23,6 +25,7 @@ from .const import (
     CONF_WINDOW_COUNT,
     CONF_WINDOW_END,
     CONF_WINDOW_START,
+    DEFAULT_DAILY_POLL_TIME,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_POST_BRUSH_COOLDOWN,
     DOMAIN,
@@ -264,6 +267,10 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
     Note: self.config_entry is injected automatically by HA since 2024.3.
     """
 
+    # Daily-poll settings collected in step 1 (defaults keep later steps safe).
+    _daily_poll: bool = False
+    _daily_poll_time: str = DEFAULT_DAILY_POLL_TIME
+
     def __init__(self) -> None:
         self._poll_interval: int = DEFAULT_POLL_INTERVAL
         self._cooldown: int = DEFAULT_POST_BRUSH_COOLDOWN
@@ -293,6 +300,8 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
                 self._cooldown = int(user_input.get(CONF_POST_BRUSH_COOLDOWN, DEFAULT_POST_BRUSH_COOLDOWN))
                 self._clear_after_import = bool(user_input.get(CONF_CLEAR_AFTER_IMPORT, self._current_clear()))
                 self._window_count = int(user_input.get(CONF_WINDOW_COUNT, 0))
+                self._daily_poll = bool(user_input.get(CONF_DAILY_POLL, False))
+                self._daily_poll_time = str(user_input.get(CONF_DAILY_POLL_TIME) or DEFAULT_DAILY_POLL_TIME)
                 self._collected_windows = []
                 if self._window_count > 0:
                     return await self.async_step_window_1()
@@ -302,6 +311,8 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
                         CONF_POLL_INTERVAL: self._poll_interval,
                         CONF_POST_BRUSH_COOLDOWN: self._cooldown,
                         CONF_CLEAR_AFTER_IMPORT: self._clear_after_import,
+                        CONF_DAILY_POLL: self._daily_poll,
+                        CONF_DAILY_POLL_TIME: self._daily_poll_time,
                         CONF_POLL_WINDOWS: "",
                     },
                 )
@@ -312,6 +323,8 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
         )
         current_cooldown = int(self.config_entry.options.get(CONF_POST_BRUSH_COOLDOWN, DEFAULT_POST_BRUSH_COOLDOWN))
         current_clear = self._current_clear()
+        current_daily = bool(self.config_entry.options.get(CONF_DAILY_POLL, False))
+        current_daily_time = self.config_entry.options.get(CONF_DAILY_POLL_TIME, DEFAULT_DAILY_POLL_TIME)
         self._existing_windows = _parse_windows_list(self.config_entry.options.get(CONF_POLL_WINDOWS, ""))
         current_count = len(self._existing_windows)
 
@@ -339,6 +352,8 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
                         )
                     ),
                     vol.Optional(CONF_CLEAR_AFTER_IMPORT, default=current_clear): selector.BooleanSelector(),
+                    vol.Optional(CONF_DAILY_POLL, default=current_daily): selector.BooleanSelector(),
+                    vol.Optional(CONF_DAILY_POLL_TIME, default=current_daily_time): selector.TimeSelector(),
                     vol.Optional(CONF_WINDOW_COUNT, default=current_count): selector.NumberSelector(
                         selector.NumberSelectorConfig(min=0, max=3, step=1, mode=selector.NumberSelectorMode.BOX)
                     ),
@@ -380,6 +395,8 @@ class OcleanOptionsFlow(config_entries.OptionsFlow):
                         CONF_POLL_INTERVAL: self._poll_interval,
                         CONF_POST_BRUSH_COOLDOWN: self._cooldown,
                         CONF_CLEAR_AFTER_IMPORT: self._clear_after_import,
+                        CONF_DAILY_POLL: self._daily_poll,
+                        CONF_DAILY_POLL_TIME: self._daily_poll_time,
                         CONF_POLL_WINDOWS: _windows_list_to_str(self._collected_windows),
                     },
                 )
