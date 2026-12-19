@@ -153,11 +153,13 @@ class TestPollDeviceSuccess:
             self._patch_bt_with_device(bt_mock)
             await coordinator._poll_device()
 
-        # First write_gatt_char call should be the time calibration (6 bytes: 020E + 4 timestamp)
+        # First write_gatt_char call should be the time calibration.  The model is
+        # now read (via DIS) before calibrating, so a present-but-unmapped model
+        # resolves to the TYPE1 fallback → 0201 + 8-byte datetime (HACS review #15726).
         first_call_args = client.write_gatt_char.call_args_list[0]
         cmd_bytes = first_call_args[0][1]  # positional arg index 1
-        assert cmd_bytes[:2] == bytes.fromhex("020E"), "First write must be time calibration"
-        assert len(cmd_bytes) == 6, "Time calibration must be 6 bytes"
+        assert cmd_bytes[:2] == bytes.fromhex("0201"), "First write must be Type-1 time calibration"
+        assert len(cmd_bytes) == 10, "Type-1 time calibration must be 10 bytes"
 
     @pytest.mark.asyncio
     async def test_status_query_sent(self):
@@ -1716,8 +1718,12 @@ class TestPollDeviceHwBrushAndCooldown:
 
 class TestAsyncSyncTime:
     @pytest.mark.asyncio
-    async def test_sends_020e_for_unknown_protocol(self):
-        """async_sync_time must write 020E + 4-byte timestamp for UNKNOWN protocol."""
+    async def test_refuses_when_model_unknown(self):
+        """async_sync_time must not guess a clock command before the model is known.
+
+        Previously it sent a Type-0 020E for the UNKNOWN protocol, which is wrong
+        for a Type-1 brush (HACS review #15726).  It now raises instead.
+        """
         coord = _make_coordinator()
         client = _make_bleak_client()
 
@@ -1727,16 +1733,14 @@ class TestAsyncSyncTime:
                 "custom_components.oclean_ble.coordinator.establish_connection",
                 new_callable=AsyncMock,
                 return_value=client,
-            ),
+            ) as connect_mock,
         ):
             bt_mock.async_last_service_info.return_value = _make_service_info()
-            await coord.async_sync_time()
+            with pytest.raises(ValueError, match="model not known"):
+                await coord.async_sync_time()
 
-        client.write_gatt_char.assert_awaited_once()
-        cmd_bytes = client.write_gatt_char.call_args[0][1]
-        assert cmd_bytes[:2] == bytes.fromhex("020E"), "Must send 020E time-calibration command"
-        assert len(cmd_bytes) == 6, "020E + 4-byte timestamp = 6 bytes"
-        client.disconnect.assert_awaited_once()
+        connect_mock.assert_not_awaited()
+        client.write_gatt_char.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_sends_0201_for_type1_protocol(self):
@@ -1749,6 +1753,7 @@ class TestAsyncSyncTime:
 
         coord = _make_coordinator()
         coord._protocol = TYPE1
+        coord._last_raw = {DATA_MODEL_ID: "OCLEANY3P"}  # known model → guard passes
         client = _make_bleak_client()
 
         with (
@@ -1782,6 +1787,7 @@ class TestAsyncSyncTime:
         from bleak import BleakError
 
         coord = _make_coordinator()
+        coord._last_raw = {DATA_MODEL_ID: "OCLEANY3P"}  # known model → guard passes
         client = _make_bleak_client()
         client.write_gatt_char = AsyncMock(side_effect=BleakError("write failed"))
 
@@ -2897,6 +2903,7 @@ class TestTypeZ1Protocol:
 
         coord = _make_coordinator()
         coord._protocol = TYPE_Z1
+        coord._last_raw = {DATA_MODEL_ID: "OCLEANY5"}  # known model → guard passes
         client = _make_bleak_client()
 
         with (

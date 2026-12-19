@@ -212,15 +212,17 @@ class TestPollIntervalGapValidationInFlowSteps:
         else:
             flow.async_create_entry.assert_called_once()
 
-    def test_new_entries_delete_sessions_after_import(self):
+    def test_new_entries_keep_sessions_by_default(self):
+        # Off by default: the user opts into clearing in the options flow
+        # (HACS review #15726).
         flow = self._make_flow()
         asyncio.run(flow.async_step_confirm({CONF_POLL_INTERVAL: 300}))
-        assert flow.async_create_entry.call_args.kwargs["data"][CONF_CLEAR_AFTER_IMPORT] is True
+        assert flow.async_create_entry.call_args.kwargs["data"][CONF_CLEAR_AFTER_IMPORT] is False
 
-    def test_manual_entries_delete_sessions_after_import(self):
+    def test_manual_entries_keep_sessions_by_default(self):
         flow = self._make_flow()
         asyncio.run(flow.async_step_manual({CONF_MAC_ADDRESS: "AA:BB:CC:DD:EE:FF", CONF_POLL_INTERVAL: 300}))
-        assert flow.async_create_entry.call_args.kwargs["data"][CONF_CLEAR_AFTER_IMPORT] is True
+        assert flow.async_create_entry.call_args.kwargs["data"][CONF_CLEAR_AFTER_IMPORT] is False
 
     def test_confirm_stores_integer_not_float(self):
         """NumberSelector returns floats – verify the int() cast stores an int."""
