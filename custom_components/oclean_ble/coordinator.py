@@ -15,6 +15,7 @@ from datetime import time as _dtime
 from datetime import timedelta
 from typing import Any
 
+import bleak_retry_connector
 from bleak import BleakClient, BleakError
 from bleak.backends.device import BLEDevice
 from bleak_retry_connector import establish_connection
@@ -159,6 +160,16 @@ _DEVICE_SWITCH_COMMANDS: dict[str, bytes] = {
 # Writing 0x0000 disables notifications/indications on the device side, clearing any
 # stale subscription state left over from a previous bonded or crashed connection.
 _CCCD_UUID = "00002902-0000-1000-8000-00805f9b34fb"
+
+
+def _is_char_not_found(err: Exception) -> bool:
+    """True for bleak's BleakCharacteristicNotFoundError (or its message)."""
+    return type(err).__name__ == "BleakCharacteristicNotFoundError" or "not found" in str(err).lower()
+
+
+def _short_uuids(uuids: set[str]) -> str:
+    """'fbb89, fbb90' – the last five hex digits of each Oclean UUID."""
+    return ", ".join(sorted(u[-5:] for u in uuids))
 
 
 async def _clear_cccd(client: BleakClient, char_uuid: str) -> None:
@@ -651,6 +662,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # Active device protocol profile – selected after the first DIS read.
         # UNKNOWN is the safe fallback: subscribes all chars, sends all commands.
         self._protocol: DeviceProtocol = UNKNOWN
+        # Query characteristics the host GATT cache lacked in this poll (issue #216).
+        self._missing_query_chars: set[str] = set()
 
         # Tracks whether the last subscription attempt succeeded.
         # Used by _poll_device to decide if a disconnect+reconnect retry is warranted.
@@ -1395,11 +1408,31 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         all_sessions = await self._connect_and_read(collected)
 
+        # Incomplete host GATT cache (issue #216): BlueZ kept a service table
+        # without fbb89/fbb90, so 0307 could not be written.  _connect_and_read
+        # already cleared the cache; reconnect once so services are re-discovered.
+        # If they are still missing, fail the poll instead of reporting success
+        # with 0 sessions.
+        if self._missing_query_chars:
+            self._log.info(
+                "GATT cache lacks %s – cache cleared, retrying with fresh BLE connection",
+                _short_uuids(self._missing_query_chars),
+            )
+            collected.clear()
+            all_sessions = await self._connect_and_read(collected, retry=True)
+            if self._missing_query_chars:
+                missing = _short_uuids(self._missing_query_chars)
+                self._log.warning(
+                    "characteristics %s still missing after clearing the GATT cache – "
+                    "sessions cannot be read; restart Bluetooth or Home Assistant if this persists",
+                    missing,
+                )
+                raise BleakError(f"GATT characteristics {missing} not found")
         # Disconnect+reconnect retry: when notification subscription failed on
         # all data characteristics (persistent "Notify acquired" / stale BlueZ
         # state), a fresh BLE connection may clear the host-side CCCD state that
         # the device-side CCCD clear could not fix.  Retry once.  (issue #78)
-        if not self._last_subscribe_ok and not all_sessions:
+        elif not self._last_subscribe_ok and not all_sessions:
             self._log.info("subscription failed and no sessions received – retrying with fresh BLE connection")
             collected.clear()
             all_sessions = await self._connect_and_read(collected, retry=True)
@@ -1462,11 +1495,15 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self._device_name,
             max_attempts=3,
         )
+        self._missing_query_chars = set()
         try:
-            return await asyncio.wait_for(
+            sessions = await asyncio.wait_for(
                 self._setup_and_read(client, collected),
                 timeout=BLE_POLL_TOTAL_TIMEOUT,
             )
+            if self._missing_query_chars:
+                await self._clear_gatt_cache(client)
+            return sessions
         except asyncio.TimeoutError:
             if retry:
                 self._log.warning("reconnect retry also timed out")
@@ -1476,6 +1513,37 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         finally:
             with contextlib.suppress(Exception):
                 await client.disconnect()
+
+    def _is_stale_gatt_cache_error(self, client: BleakClient, err: Exception) -> bool:
+        """True when *err* means the host GATT cache lacks a characteristic (issue #216).
+
+        Only for an explicitly mapped model on a live connection: UNKNOWN tries
+        every characteristic on purpose, an unmapped model (TYPE1 fallback) may
+        really not have it, and after a disconnect bleak reports every
+        characteristic as "not found" because the service table is gone.
+        """
+        if self._protocol is UNKNOWN or not client.is_connected:
+            return False
+        model_id = self._dis_model_id or self._last_raw.get(DATA_MODEL_ID)
+        return is_known_model(model_id) and _is_char_not_found(err)
+
+    async def _clear_gatt_cache(self, client: BleakClient) -> None:
+        """Drop the host's cached GATT table so the next connect re-discovers it.
+
+        HA's client wrapper clears the cache of whichever backend holds the
+        connection (local BlueZ or ESPHome proxy); bleak_retry_connector's
+        module function covers a plain local BlueZ client.
+        """
+        cleared = False
+        try:
+            client_clear = getattr(client, "clear_cache", None)
+            if client_clear is not None:
+                cleared = bool(await client_clear())
+            if not cleared and hasattr(bleak_retry_connector, "clear_cache"):
+                cleared = bool(await bleak_retry_connector.clear_cache(self._mac))
+        except Exception as err:  # noqa: BLE001
+            self._log.debug("GATT cache clear failed: %s (%s)", err, type(err).__name__)
+        self._log.debug("GATT cache cleared: %s", cleared)
 
     def _update_brush_head_count(self, collected: dict[str, Any], new_session_count: int) -> None:
         """Software brush-head counter: fallback when the device does not report headUsedTimes.
@@ -2608,6 +2676,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     err,
                     type(err).__name__,
                 )
+                if self._is_stale_gatt_cache_error(client, err):
+                    self._missing_query_chars.add(char_uuid)
                 continue
             if reply_received is not None and idx < len(commands) - 1:
                 try:
