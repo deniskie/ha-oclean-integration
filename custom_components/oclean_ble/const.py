@@ -16,11 +16,17 @@ SERVICE_POLL = "poll"
 SERVICE_SET_CUSTOM_SCHEME = "set_custom_scheme"
 SERVICE_SAVE_CUSTOM_PROGRAM = "save_custom_program"
 SERVICE_DELETE_CUSTOM_PROGRAM = "delete_custom_program"
+SERVICE_GET_SESSIONS = "get_sessions"
 
 # Global, cross-device custom-programme store (shared by all config entries).
 # File: .storage/oclean_ble_custom_programs
 PROGRAMS_STORAGE_KEY = f"{DOMAIN}_custom_programs"
 PROGRAMS_STORAGE_VERSION = 1
+
+# Recent sessions kept in the per-MAC store for the get_sessions action:
+# whichever bound is reached first.
+SESSION_HISTORY_DAYS = 30
+SESSION_HISTORY_MAX = 100
 
 # Dispatcher signal fired whenever the custom-programme store changes, so every
 # select entity refreshes its options + `programs` attribute.

@@ -92,3 +92,33 @@ delete_custom_program:
           min: 120
           max: 255
           mode: box
+
+get_sessions:
+  name: Get sessions
+  description: >
+    Return the recent brushing sessions the integration has read from one
+    brush (at most the last 30 days, up to 100 sessions), oldest first.
+    Sessions are kept from the first poll with this version onwards.
+  target:
+    device:
+      integration: oclean_ble
+  fields:
+    entry_id:
+      name: Config Entry ID
+      description: >
+        Optional, instead of a target device: the config entry ID of the brush.
+      required: false
+      selector:
+        text:
+    start:
+      name: Start
+      description: Optional. Only sessions that started at or after this time.
+      required: false
+      selector:
+        datetime:
+    end:
+      name: End
+      description: Optional. Only sessions that started at or before this time.
+      required: false
+      selector:
+        datetime:

@@ -240,6 +240,32 @@ data:
 - `oclean_ble.delete_custom_program` (with `pnum`) removes one. The select's `programs` attribute lists all presets and custom programmes.
 - `oclean_ble.set_custom_scheme` (`entry_id`, `pnum`, `steps`) writes a programme directly to one brush without storing it.
 
+### Recent sessions
+
+`oclean_ble.get_sessions` returns the sessions the integration has read from one brush, oldest first. It keeps the last 30 days, up to 100 sessions, starting with the first poll on this version. `start` and `end` are optional and filter by start time.
+
+```yaml
+action: oclean_ble.get_sessions
+target:
+  device_id: 0123456789abcdef0123456789abcdef
+data:
+  start: "2026-12-14 00:00:00"
+response_variable: result
+```
+
+```yaml
+status: ok
+sessions:
+  - started_at: "2026-12-19T07:15:00+01:00"
+    duration: 128
+    duration_scheduled: 150
+    score: 92
+    coverage: 100
+    pnum: 72
+```
+
+`started_at` is the start of the session. `duration` is the time actually brushed in seconds, `duration_scheduled` the programme length. A field the brush did not report is left out. Instead of a device you can pass `entry_id`.
+
 ---
 
 ## How it works
