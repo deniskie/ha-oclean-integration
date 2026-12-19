@@ -219,3 +219,24 @@ def test_magic_without_0307_prefix_does_not_start_stream():
     # 0303 reply whose bytes 2-4 happen to read '*B#'
     handler(_Char(RECEIVE_BRUSH_UUID), bytearray(bytes.fromhex("03032a4223000500")))
     assert DATA_STORED_SESSIONS not in collected
+
+
+def test_reply_event_waits_for_the_last_0302_packet():
+    """X-29: g/b.java keeps waiting while a '#' 0302 frame is incomplete."""
+    coord = _make_coordinator()
+    reply = asyncio.Event()
+    handler, _flush = coord._make_notification_handler({}, [], set(), asyncio.Event(), reply)
+    char = _Char(READ_NOTIFY_CHAR_UUID)
+    # '#' frame with LL = 34 → 32 data bytes, split over two packets.
+    handler(char, bytearray(b"\x03\x02\x23\x22" + bytes(16)))
+    assert not reply.is_set()
+    handler(char, bytearray(b"\x03\x02" + bytes(16)))
+    assert reply.is_set()
+
+
+def test_reply_event_set_by_single_packet_reply():
+    coord = _make_coordinator()
+    reply = asyncio.Event()
+    handler, _flush = coord._make_notification_handler({}, [], set(), asyncio.Event(), reply)
+    handler(_Char(READ_NOTIFY_CHAR_UUID), bytearray(b"\x03\x03\x02\x0e\x30\x16\x00"))
+    assert reply.is_set()

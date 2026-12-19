@@ -170,10 +170,11 @@ BLE_POLL_TOTAL_TIMEOUT = 60
 # actions transfer only a few bytes; still generous enough for 3 connect
 # attempts through a slow ESPHome proxy plus the post-connect delay.
 BLE_ACTION_TOTAL_TIMEOUT = 45
-# The app waits for the brush's "020F...OK" reply before it treats a brush-head
-# reset as done (APK 4.0.8 g/b.java:71-96, error 0x51 on timeout).
-BRUSH_HEAD_RESET_ACK_TIMEOUT = 3.0
-CLEAR_RUNNING_DATA_ACK_TIMEOUT = 3.0  # seconds to wait for the 0202 "OK" reply
+# The app waits for the brush's "<prefix>...OK" reply before it treats a write
+# as done (APK 4.0.8 g/b.java:71-100, error 0x51 on timeout). The wait is the
+# BLE manager's receiveTimeout, 15 s (OcleanApplication.java:75).
+BRUSH_HEAD_RESET_ACK_TIMEOUT = 15.0  # 020F
+CLEAR_RUNNING_DATA_ACK_TIMEOUT = 15.0  # 0202
 # Range of the brush-head limit number entity, in MINUTES of brushing (0217 /
 # 0302 headMaxTimeLong, uint16). Not days: the issue #172 log shows
 # headUsedTimeLong 14 after 6 sessions of 150 s and a limit of 240. The app
