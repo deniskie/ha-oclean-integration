@@ -18,7 +18,7 @@ from .const import (
 )
 from .coordinator import OcleanCoordinator
 from .entity import OcleanEntity
-from .protocol import TYPE1, TYPE_Z1, is_known_model, protocol_for_model
+from .protocol import NO_SCHEME_MODELS, TYPE1, TYPE_Z1, is_known_model, protocol_for_model
 
 # The toothbrush accepts only ONE GATT connection at a time; serialise entity
 # actions so two concurrent writes cannot race for the single BLE slot.
@@ -35,6 +35,10 @@ def _schemes_for_model(
     TYPE1 via the fallback but get no scheme select — we won't guess their schemes.
     """
     if not model_id or not is_known_model(model_id):
+        return None
+    if model_id in NO_SCHEME_MODELS:
+        # Oclean SE: own pNum family (21-50) without a known gear table; the
+        # TYPE1 scheme packets are not acknowledged by the brush.
         return None
     proto = protocol_for_model(model_id)
     if proto in (TYPE1, TYPE_Z1):
