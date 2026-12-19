@@ -166,10 +166,26 @@ def is_se_model(model_id: str | None) -> bool:
     return bool(model_id) and model_id in SE_RECORD_MODELS
 
 
+#: Oclean One (OCLEANX1, issue #221): APK handler g/a1 uses the same 40-byte
+#: Unix-timestamp records as the SE (``w.b.d()`` + ``q.G``), confirmed by a
+#: device log (FW 1.0.1.18, Rev.D). Unlike the SE its clock is set correctly by
+#: TYPE1's ``0201`` + datetime (0302 bytes 0-3 matched host time), so it does
+#: not get the SE calibration.
+ONE_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANX1"})
+
+#: All models with 40-byte Unix-timestamp *B# records.
+UNIX_RECORD_MODELS: frozenset[str] = SE_RECORD_MODELS | ONE_RECORD_MODELS
+
+
+def has_unix_records(model_id: str | None) -> bool:
+    """True for models whose *B# records are 40 bytes with a Unix timestamp (SE, One)."""
+    return bool(model_id) and model_id in UNIX_RECORD_MODELS
+
+
 #: Models that must not get the brush-scheme select: their pNum family
-#: (21-50 for the SE) has no known gear table, and the TYPE1 scheme packets
-#: are not acknowledged by the brush ("no ACK" in device logs).
-NO_SCHEME_MODELS: frozenset[str] = SE_RECORD_MODELS
+#: (21-50 for the SE and One) has no known gear table, and the TYPE1 scheme
+#: packets are not acknowledged by the SE ("no ACK" in device logs).
+NO_SCHEME_MODELS: frozenset[str] = UNIX_RECORD_MODELS
 
 #: Unknown – fallback for unrecognised or absent model IDs.
 #: Subscribes to all known characteristics and sends all known commands so
@@ -281,8 +297,15 @@ _MODEL_MAP: dict[str, DeviceProtocol] = {
     # ------------------------------------------------------------------
     "OCLEANY2": TYPE1,  # Oclean SE             – APK C3391z0 (issue #141)
     # ------------------------------------------------------------------
+    # Oclean One / OCLEANX1 – APK handler g/a1 (DeviceType OCLEAN_ONE).
+    # CheckDeviceVision.oneProtocol(firmware): fw >= 1.0.1.15 -> 3
+    # (0307 + 030201, as TYPE1 sends), >= 1.0.1.12 -> 2 (0307 + 0302),
+    # older -> 1 (0306 + 0301, not supported). Records: ONE_RECORD_MODELS.
+    # ------------------------------------------------------------------
+    "OCLEANX1": TYPE1,  # Oclean One            – APK g/a1 (issue #221)
+    # ------------------------------------------------------------------
     # Not mapped → UNKNOWN fallback (tries all chars/commands, logs everything):
-    #   OCLEANX1/OCLEANX1+/OCLEANY2+/OCLEANK1 – older Dialog handler classes
+    #   OCLEANX1+/OCLEANY2+/OCLEANK1 – older Dialog handler classes
     #   OCLEANW1/W1a/W1b/W1d – Wone serial protocol, unrelated BLE stack
     #   OCLEANC1 – WiFi only, no BLE session data
     #   0001..000F generic model IDs – handler confirmed but protocol untested via BLE
@@ -381,7 +404,7 @@ def has_gesture_power(hw_revision: str | None) -> bool:
 #: Models handled by APK g/e mode 0 (i/a.java switch cases 26/27) and g/f
 #: mode 1 (Air 1 family). Their stream parser (w/b.e()) always reads
 #: ``count × 42`` bytes: no short records.
-FIXED_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANY3P", "OCLEANY3PD"}) | A1_RECORD_MODELS | SE_RECORD_MODELS
+FIXED_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANY3P", "OCLEANY3PD"}) | A1_RECORD_MODELS | UNIX_RECORD_MODELS
 
 
 def allows_short_records(model_id: str | None) -> bool:
@@ -406,9 +429,12 @@ def format_hw_revision(hw_revision: str | None) -> str | None:
 
 #: Models whose app handler has no 0217 (brush-head max lifetime) command: the Air 1
 #: family runs on g/f mode 1 (A1-A1d) and g/e mode 1 (A1e/A1f); both fall back to
-#: g/d.x(), which sends nothing (APK 4.0.8 i/a.java + i/d.java).
-NO_BRUSH_HEAD_MAX_MODELS: frozenset[str] = frozenset(
-    {"OCLEANA1", "OCLEANA1a", "OCLEANA1b", "OCLEANA1c", "OCLEANA1d", "OCLEANA1e", "OCLEANA1f"}
+#: g/d.x(), which sends nothing (APK 4.0.8 i/a.java + i/d.java). The Oclean One
+#: handler g/a1 sends neither 0217 nor 020F either (its command set is 0201-0203,
+#: 0206/0207/0209, 020B-020E, 0212, g/a1.java:206-246); its 0302 frame reads 0 there.
+NO_BRUSH_HEAD_MAX_MODELS: frozenset[str] = (
+    frozenset({"OCLEANA1", "OCLEANA1a", "OCLEANA1b", "OCLEANA1c", "OCLEANA1d", "OCLEANA1e", "OCLEANA1f"})
+    | ONE_RECORD_MODELS
 )
 
 

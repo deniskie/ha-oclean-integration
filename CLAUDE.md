@@ -109,7 +109,7 @@ The official app (APK **4.0.8**) is the protocol reference. Its logic is specifi
 | [08-handler-matrix](docs/apk-spec/08-handler-matrix.md) | Handler × feature matrix |
 | [09-open-questions](docs/apk-spec/09-open-questions.md) | Open questions; **§2.7 lists where the code still deviates from the APK** |
 
-Handler map (`i/a.java` + `i/d.java`): `g/i` m1 = Y3/Y3S/Y3T/Y3M family/Y3N/Y3D*/R3L; `g/i` m0 = HH 0004/000B; `g/i` m2 = BAIYAO_W1; `g/e` m0 = Y3P/Y3PD/HH 0001; `g/e` m1 = A1E/A1F; `g/f` m1 = A1–A1D; `g/f` m2 = Y5; `g/f` m0 = HH 0002; `g/g` = HH 0003/000A.
+Handler map (`i/a.java` + `i/d.java`): `g/i` m1 = Y3/Y3S/Y3T/Y3M family/Y3N/Y3D*/R3L; `g/i` m0 = HH 0004/000B; `g/i` m2 = BAIYAO_W1; `g/e` m0 = Y3P/Y3PD/HH 0001; `g/e` m1 = A1E/A1F; `g/f` m1 = A1–A1D; `g/f` m2 = Y5; `g/f` m0 = HH 0002; `g/g` = HH 0003/000A; `g/a1` = OCLEANX1 and `g/e1` = OCLEANY2 (40-byte Unix-timestamp records, `q.G`).
 
 ---
 
