@@ -1801,6 +1801,25 @@ class TestParseT1C3352gRecord:
         y3pd = parse_t1_c3352g_record(bytes(record), coverage_norm_threshold=10)
         assert y3pd["last_brush_coverage"] == 88  # threshold 10
 
+    def test_coverage_normalised_by_valid_duration(self):
+        """The app normalises zones by BrushRecordEntity.timeLong, which every
+        import path sets to validDuration (bytes 9-10), not the scheduled
+        programme length (bytes 7-8): og/a.java:323/379, xg/a.java:30,
+        a2/b.java:244-257. docs/apk-spec/06-evaluation.md section 2.4."""
+        record = bytearray(_make_c3352g_record(duration=120))
+        for i, v in enumerate((8, 13, 13, 13, 13, 13, 14, 13)):  # sum = 100
+            record[23 + i] = v
+        record[9], record[10] = 0, 60  # brushed 60 s of a 120 s programme
+        # 60 s: every zone normalises to raw * 0.6 <= 8.4 < 9 → nothing covered.
+        assert parse_t1_c3352g_record(bytes(record))["last_brush_coverage"] == 0
+
+    def test_coverage_falls_back_to_scheduled_without_valid_duration(self):
+        """validDuration 0 (field left empty) keeps the scheduled length."""
+        record = bytearray(_make_c3352g_record(duration=120))
+        for i, v in enumerate((8, 13, 13, 13, 13, 13, 14, 13)):
+            record[23 + i] = v
+        assert parse_t1_c3352g_record(bytes(record))["last_brush_coverage"] == 100
+
     def test_real_ocleany3p_comment12_record(self):
         """Real OCLEANY3P *B# record from issue #49 comment12 (synced session,
         2026-03-18 13:33:09, score 1). Areas from bytes 23-30.

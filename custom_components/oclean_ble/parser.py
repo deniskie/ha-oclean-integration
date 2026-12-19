@@ -219,7 +219,7 @@ def _apply_m18f_metrics(
       * powerArray   – 2-bit nibbles of bytes 30-32 (APK m13a / a.b.a)
       * tooth-area coverage – share-based over bytes 23-30: a zone counts when
         ``raw / sum * duration >= coverage_norm_threshold`` (the on-device formula;
-        see const.py). Bytes 11-15 are pressure, NOT areas (issue #109).
+        ``duration`` = validDuration, see const.py). Bytes 11-15 are pressure, NOT areas (issue #109).
         With ``raw_area_seconds`` (app profiles with ``isNewValidBrushTime``) a
         zone counts when its raw value is >= ``coverage_norm_threshold`` seconds.
       * ``include_gesture_power=False``: handler g/i records have no gestureCode
@@ -791,9 +791,9 @@ def parse_t1_c3385w0_record(
         if _is_real_score(score):
             result[DATA_LAST_BRUSH_SCORE] = score
 
-        # Coverage norm intentionally keeps the scheduled length (APK formula).
+        # The app normalises by timeLong = validDuration (og/a.java:379, a2/b.java:244-257).
         _apply_m18f_metrics(
-            result, record, scheduled_s, coverage_norm_threshold, raw_area_seconds, include_gesture_power
+            result, record, real_s or 0, coverage_norm_threshold, raw_area_seconds, include_gesture_power
         )
 
         _LOGGER.debug(
@@ -1178,10 +1178,9 @@ def parse_t1_c3352g_record(
         if _is_real_score(score):
             result[DATA_LAST_BRUSH_SCORE] = score
 
-        # Coverage norm intentionally keeps the scheduled length (unchanged
-        # behaviour; which length the app divides by is not APK-confirmed).
+        # The app normalises by timeLong = validDuration (og/a.java:379, a2/b.java:244-257).
         _apply_m18f_metrics(
-            result, record, scheduled_s, coverage_norm_threshold, raw_area_seconds, include_gesture_power
+            result, record, real_s or 0, coverage_norm_threshold, raw_area_seconds, include_gesture_power
         )
 
         _LOGGER.debug("Oclean C3352g record point=%d (raw byte 34, APK: not used)", record[34])
@@ -1278,9 +1277,9 @@ def parse_y3p_stream_record(
         if _is_real_score(score):
             result[DATA_LAST_BRUSH_SCORE] = score
 
-        # Coverage norm intentionally keeps the scheduled length.
+        # The app normalises by timeLong = validDuration (og/a.java:379, a2/b.java:244-257).
         _apply_m18f_metrics(
-            result, record, scheduled_s, coverage_norm_threshold, raw_area_seconds, include_gesture_power
+            result, record, real_s or 0, coverage_norm_threshold, raw_area_seconds, include_gesture_power
         )
 
         _LOGGER.debug("Oclean Y3P stream record point=%d (raw byte 34, APK: not used)", record[34])

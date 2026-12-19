@@ -30,6 +30,7 @@ from .ble_utils import is_genuine_cancellation
 from .const import (
     AREA_COVERAGE_NORM_THRESHOLD,
     AREA_COVERAGE_Y3PD_THRESHOLD,
+    AREA_COVERAGE_YD0003_THRESHOLD,
     BATTERY_CHAR_UUID,
     BLE_ACTION_TOTAL_TIMEOUT,
     BLE_COMMAND_REPLY_WAIT,
@@ -127,6 +128,7 @@ from .protocol import (
     format_hw_revision,
     has_device_brush_head,
     has_gesture_power,
+    hh_device_code,
     is_known_model,
     is_se_model,
     needs_binding_confirmation,
@@ -1819,11 +1821,15 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         model = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None) or ""
         # Devices the app identifies by an "HH" hardware revision (issue #154).
         hw = collected.get(DATA_HW_REVISION) or (self.data.hw_revision if self.data else None)
+        # APK coverage thresholds per profile (a2/b.java:316-342): Y3PD 10, YD0003 8, others 9.
+        if model == "OCLEANY3PD":
+            threshold = AREA_COVERAGE_Y3PD_THRESHOLD
+        elif hh_device_code(hw) == "0003":
+            threshold = AREA_COVERAGE_YD0003_THRESHOLD
+        else:
+            threshold = AREA_COVERAGE_NORM_THRESHOLD
         return {
-            # OCLEANY3PD uses the APK Y3PD coverage threshold (10), all others the default (9).
-            "coverage_norm_threshold": (
-                AREA_COVERAGE_Y3PD_THRESHOLD if model == "OCLEANY3PD" else AREA_COVERAGE_NORM_THRESHOLD
-            ),
+            "coverage_norm_threshold": threshold,
             "raw_area_seconds": uses_raw_area_seconds(hw),
             "include_gesture_power": has_gesture_power(hw),
         }

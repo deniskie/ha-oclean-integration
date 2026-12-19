@@ -284,23 +284,22 @@ DATA_DURATION_RATIO = "duration_ratio"  # int 0-100+: duration/240*100 (APK: Min
 COVERAGE_PRESSURE_THRESHOLD = 100
 
 # Per-zone coverage threshold for the gestureArray path (TYPE1 *B# records). This
-# reproduces the official app's on-device tooth-diagram logic, fully verified from
-# the APK — both the formula (C1793b.m3804z) and the i10 multiplier (smali: the
-# caller in MineReportActivity passes BrushRecordEntity.getTimeLong(), the session
-# duration):
-#       norm[k] = raw[k] / sum * duration_seconds
+# reproduces the official app's on-device tooth-diagram logic (a2/b.G, APK 4.0.8;
+# docs/apk-spec/06-evaluation.md section 2.4). The multiplier is
+# BrushRecordEntity.getTimeLong() (xg/a.java:30), which every import path sets to
+# validDuration, the actually brushed seconds (og/a.java:379), not the programme length:
+#       norm[k] = raw[k] / sum * valid_duration_seconds
 #       zone "covered" (good) when norm[k] >= threshold
-# 8-zone path thresholds: 8 / 9 / 10 (YD0003 / default / Y3PD). We use the default
-# (9) for all TYPE1 devices; the YD0003 / Y3PD variants are not distinguished yet.
+# Profiles with isNewValidBrushTime compare the raw value instead (no normalisation).
+# Thresholds, shared by both paths (a2/b.java:316-342): Y3PD 10, YD0003 8, others 9.
 #
 # Equivalently the decision is the zone's SHARE of the total: raw[k]/sum >= 9/duration.
 # Callers pass `share_threshold = AREA_COVERAGE_NORM_THRESHOLD / duration` to
 # `_build_area_stats`, so coverage scales correctly with the session length.
 #
-# NOTE: the coverage % the official app DISPLAYS is a separate `clean` field sourced
-# from the CLOUD (BrushRecordResult); it is absent from the BLE record and cannot be
-# reproduced exactly offline. This reproduces the on-device DIAGRAM classification,
-# which is the closest faithful local equivalent.
+# NOTE: the coverage % the official app DISPLAYS is the `clean` field. On a local
+# import the app sets it to min(score + random 1-3, 100) (og/a.java:399-403); a cloud
+# download replaces it. This reproduces the on-device DIAGRAM classification instead.
 AREA_COVERAGE_NORM_THRESHOLD = 9
 
 # OCLEANY3PD (Oclean X Pro Elite D) uses a higher threshold of 10 in the same APK
@@ -308,6 +307,10 @@ AREA_COVERAGE_NORM_THRESHOLD = 9
 # default 9 (Y3M/Y3/Y3P/Y3S map to non-Y3PD enum constants → < 9.0). The coordinator
 # passes this to the record parser when the DIS model ID is exactly "OCLEANY3PD".
 AREA_COVERAGE_Y3PD_THRESHOLD = 10
+
+# YD0003 (OCLEAN_0003 = OCLEANY3PB, HH code "0003") uses 8 (a2/b.java:326-333). It is
+# an isNewValidBrushTime profile, so the threshold applies to raw zone seconds.
+AREA_COVERAGE_YD0003_THRESHOLD = 8
 
 # Tooth area zone names in BrushAreaType enum order (value 1 → index 0 … value 8 → index 7)
 # Source: com/ocleanble/lib/device/BrushAreaType.java
