@@ -259,6 +259,11 @@ def _install_ha_stubs() -> None:
 
     storage.Store = _StoreStub
 
+    # ---- homeassistant.helpers.event ----
+    ev = _stub("homeassistant.helpers.event")
+    ev.async_call_later = MagicMock(return_value=lambda: None)
+    ev.async_track_time_change = MagicMock(return_value=lambda: None)
+
     # ---- homeassistant.helpers.device_registry ----
     dr = _stub("homeassistant.helpers.device_registry")
 

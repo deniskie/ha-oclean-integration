@@ -84,6 +84,12 @@ _T1_FULL_RECORD_SIZE = 42  # 0307 paginated m18f record (C3385w0_fallback.java)
 # Public alias used by the coordinator for *B# multi-packet reassembly.
 # Both C3385w0 (OCLEANY3M) and C3352g (OCLEANY3/OCLEANY3P) use 42-byte records.
 T1_C3352G_RECORD_SIZE: int = _T1_FULL_RECORD_SIZE
+#: Oclean SE (OCLEANY2) *B# record: 4-byte Unix timestamp instead of the 6-byte
+#: date, otherwise the Air 1 layout – 2 bytes shorter (device logs, FW 1.0.0.7).
+SE_RECORD_SIZE: int = 40
+#: SE sessions dated before this year were stamped by a reset brush clock
+#: (factory default 2016-05-27) and carry no usable date.
+_SE_MIN_YEAR = 2020
 _EXT_MIN_SIZE = 32  # 0308 extended format (AbstractC0002b.m37y)
 
 
@@ -290,7 +296,7 @@ def _short_record_len(chunk: bytes) -> int | None:
     return end
 
 
-def split_t1_records(buf: bytes, allow_short: bool = True) -> list[bytes]:
+def split_t1_records(buf: bytes, allow_short: bool = True, record_size: int = T1_C3352G_RECORD_SIZE) -> list[bytes]:
     """Split a reassembled *B# buffer into 42-byte records.
 
     Records are normally 42 bytes, but short records (24 bytes, no gesture /
@@ -304,18 +310,22 @@ def split_t1_records(buf: bytes, allow_short: bool = True) -> list[bytes]:
     heuristic comes from OCLEANY3X (handler g/i, issue #154); the Y3P/Y3PD
     handler (g/e, ``w/b.e()``) always reads ``count × 42`` bytes, so a full
     record whose gesture bytes are 0xFF must not be cut there (issue #172).
+    *record_size* is the fixed record length (40 for the Oclean SE); the
+    short-record heuristic only applies to the 42-byte layout.
     """
     records: list[bytes] = []
     pos = 0
+    if record_size != T1_C3352G_RECORD_SIZE:
+        allow_short = False
     while pos < len(buf):
-        chunk = buf[pos : pos + T1_C3352G_RECORD_SIZE]
+        chunk = buf[pos : pos + record_size]
         short_len = _short_record_len(chunk) if allow_short else None
         if short_len is not None:
             records.append(chunk[:short_len] + b"\xff" * (T1_C3352G_RECORD_SIZE - short_len))
             pos += short_len
-        elif len(chunk) == T1_C3352G_RECORD_SIZE:
+        elif len(chunk) == record_size:
             records.append(chunk)
-            pos += T1_C3352G_RECORD_SIZE
+            pos += record_size
         else:
             break
     return records
@@ -983,6 +993,101 @@ def parse_a1_record(
         raw_hex,
     )
     return result
+
+
+def parse_se_record(record: bytes, **_kwargs: Any) -> dict[str, Any]:
+    """Parse one 40-byte *B# session record of the Oclean SE (OCLEANY2).
+
+    Layout from device logs (FW 1.0.0.7, Rev.D; 5 records cross-checked
+    against known brushing times and durations). It is the Air 1 record
+    (``parse_a1_record``) with the 6-byte date replaced by a 4-byte Unix
+    timestamp, so every later field sits 2 bytes earlier:
+
+      bytes 0-3:   Unix timestamp (BE, UTC) of the session start
+      byte  4:     pNum
+      bytes 5-6:   duration (scheduled programme length, BE)
+      bytes 7-8:   validDuration (actually brushed, BE)
+      bytes 9-13:  pressureRatio[0..4] (percent, sums to ~100)
+      byte  14:    unknown (0xFF)
+      byte  15:    time-zone index (same table as the 0201 calibration)
+      byte  16:    gestureCode in the Air 1 layout (constant 0x5A so far)
+      bytes 17-30: gesture/power arrays in the Air 1 layout (0xFF: not tracked)
+      bytes 31-39: not used
+
+    There is no score in the record; like the app for the Air 1 family, the
+    score is computed locally (``a1_local_score``). The gesture byte is not
+    trusted for the score (it never changed, not even for a 1 s run in the
+    air). The SE reports no tooth zones, so no zone/coverage values.
+
+    Sessions dated before 2020 were stamped by a reset brush clock (factory
+    default 2016-05-27) and are dropped.
+    """
+    if len(record) < SE_RECORD_SIZE:
+        _LOGGER.debug("Oclean SE record too short (%d bytes): %s", len(record), record.hex())
+        return {}
+    raw_hex = record[:SE_RECORD_SIZE].hex()
+    timestamp_s = int.from_bytes(record[0:4], "big")
+    if timestamp_s in (0, 0xFFFFFFFF):
+        _LOGGER.debug("Oclean SE record without timestamp, raw: %s", raw_hex)
+        return {}
+    year = datetime.datetime.fromtimestamp(timestamp_s, datetime.UTC).year
+    if year < _SE_MIN_YEAR:
+        _LOGGER.debug(
+            "Oclean SE session dated %s ignored: the brush clock was reset "
+            "(sessions brushed before the clock is set again carry no real date). raw: %s",
+            datetime.datetime.fromtimestamp(timestamp_s, datetime.UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
+            raw_hex,
+        )
+        return {}
+
+    pnum = int(record[4])
+    scheduled_s = (record[5] << 8) | record[6]
+    valid_s = (record[7] << 8) | record[8]
+    result: dict[str, Any] = {
+        DATA_LAST_BRUSH_TIME: timestamp_s,
+        DATA_LAST_BRUSH_PNUM: pnum,
+    }
+    real_s = _real_duration_s(scheduled_s, valid_s)
+    if real_s is not None:
+        result[DATA_LAST_BRUSH_DURATION] = real_s
+    if scheduled_s > 0:
+        result[DATA_LAST_BRUSH_DURATION_SCHEDULED] = scheduled_s
+
+    pressure_ratio = list(record[9:14])
+    if all(v <= 100 for v in pressure_ratio):
+        result[DATA_LAST_BRUSH_PRESSURE_RATIO] = pressure_ratio
+        result[DATA_LAST_BRUSH_PRESSURE_CODE] = _pressure_code(pressure_ratio)
+        score = a1_local_score(pnum, scheduled_s, valid_s, pressure_ratio, 0)
+        if score is not None:
+            result[DATA_LAST_BRUSH_SCORE] = score
+
+    _LOGGER.debug(
+        "Oclean SE record parsed: ts=%d (%s UTC) pNum=%d duration=%s scheduled=%d tz=%d pressureRatio=%s score=%s "
+        "(raw: %s)",
+        timestamp_s,
+        datetime.datetime.fromtimestamp(timestamp_s, datetime.UTC).strftime("%Y-%m-%d %H:%M:%S"),
+        pnum,
+        result.get(DATA_LAST_BRUSH_DURATION, "n/a"),
+        scheduled_s,
+        record[15],
+        pressure_ratio,
+        result.get(DATA_LAST_BRUSH_SCORE, "n/a"),
+        raw_hex,
+    )
+    return result
+
+
+def parse_se_clock(settings_frame: bytes) -> int | None:
+    """Brush clock (Unix seconds) from a reassembled Oclean SE 0302 frame.
+
+    Bytes 0-3 of the 27-byte frame are the brush's own clock (device logs: it
+    reads the factory default 2016-05-27 04:24:30 right after a 0201
+    calibration, so it is not the echoed date at bytes 16-21).
+    """
+    if len(settings_frame) < 4:
+        return None
+    value = int.from_bytes(settings_frame[0:4], "big")
+    return value if value not in (0, 0xFFFFFFFF) else None
 
 
 def parse_t1_c3352g_record(

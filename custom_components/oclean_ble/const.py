@@ -118,6 +118,13 @@ CONF_WINDOW_COUNT = "window_count"  # int 0-3: how many poll windows the user wa
 CONF_WINDOW_START = "window_start"  # str "HH:MM:SS": start time in a per-window step
 CONF_WINDOW_END = "window_end"  # str "HH:MM:SS": end time in a per-window step
 DEFAULT_POST_BRUSH_COOLDOWN = 0
+# Daily poll: one scheduled poll per day at a fixed time instead of the interval.
+CONF_DAILY_POLL = "daily_poll"  # bool
+CONF_DAILY_POLL_TIME = "daily_poll_time"  # str "HH:MM[:SS]" (local time)
+DEFAULT_DAILY_POLL_TIME = "23:00:00"
+# A failed daily poll (brush out of range) is retried this often, this many times.
+DAILY_POLL_RETRY_INTERVAL_S = 15 * 60
+DAILY_POLL_MAX_RETRIES = 8
 
 # Coordinator data keys
 DATA_BATTERY = "battery"
@@ -269,6 +276,8 @@ BATTERY_VOLTAGE_MAX_MV = 4500
 # Sessions stored on the brush: record count from the 0307 *B# header. The brush
 # keeps them until 0202 (clearRunningDate), which the integration never sends.
 DATA_STORED_SESSIONS = "stored_sessions"
+#: Oclean SE: brush clock (Unix seconds) read back from the 0302 reply; poll-internal.
+DATA_SE_CLOCK = "se_clock"
 DATA_LAST_POLL = "last_poll"  # Unix timestamp (seconds) of the last successful BLE poll
 DATA_DURATION_RATIO = "duration_ratio"  # int 0-100+: duration/240*100 (APK: MineReportModel.timeLongRatio)
 

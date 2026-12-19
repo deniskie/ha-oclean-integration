@@ -22,6 +22,7 @@ from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -65,6 +66,8 @@ from .const import (
     CMD_SET_BRUSH_SCHEME,
     CMD_SET_BRUSH_SCHEME_CONT,
     CMD_WAKE_UP_MODE,
+    DAILY_POLL_MAX_RETRIES,
+    DAILY_POLL_RETRY_INTERVAL_S,
     DATA_AREA_REMIND,
     DATA_BATTERY,
     DATA_BATTERY_UPDATED,
@@ -91,6 +94,7 @@ from .const import (
     DATA_MODEL_ID,
     DATA_OVER_PRESSURE,
     DATA_RAISE_WAKE,
+    DATA_SE_CLOCK,
     DATA_STORED_SESSIONS,
     DATA_SW_VERSION,
     DATA_WAKE_UP_MODE,
@@ -113,9 +117,11 @@ from .parser import (
     parse_battery,
     parse_device_settings_frame,
     parse_notification,
+    parse_se_clock,
 )
 from .program_utils import validate_program_steps
 from .protocol import (
+    SE_CLOCK_METHODS,
     UNKNOWN,
     DeviceProtocol,
     allows_short_records,
@@ -124,6 +130,7 @@ from .protocol import (
     has_gesture_power,
     hh_device_code,
     is_known_model,
+    is_se_model,
     needs_binding_confirmation,
     needs_clock_probe,
     protocol_for_model,
@@ -133,6 +140,7 @@ from .reassembly import (
     SettingsFrameAssembler,
     T1StreamAssembler,
     is_t1_header,
+    record_size_for_model,
     resolve_undated_parser,
     select_t1_parser,
 )
@@ -414,6 +422,20 @@ def _parse_poll_windows(windows_str: str) -> list[tuple[_dtime, _dtime]]:
     return result[:3]  # honour the "up to 3 windows" promise
 
 
+def _parse_daily_poll_time(value: str | None) -> _dtime | None:
+    """Parse "HH:MM" / "HH:MM:SS" into a time; empty or invalid -> None."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    for fmt in ("%H:%M:%S", "%H:%M"):
+        try:
+            return datetime.datetime.strptime(value, fmt).time()
+        except ValueError:
+            continue
+    _LOGGER.warning("Oclean: invalid daily poll time %r – using the poll interval", value)
+    return None
+
+
 def _in_window(start: _dtime, end: _dtime, now: _dtime) -> bool:
     """Return True if *now* falls within [start, end].
 
@@ -532,6 +554,10 @@ _TZ_OFFSETS_MIN: tuple[int, ...] = (
 #: timezone handling). Anything beyond this is a mis-parsed record (issue #172).
 MAX_SESSION_TS_FUTURE_SKEW_S = 86400
 
+#: Oclean SE: largest difference between the brush clock read from 0302 and HA's
+#: time that still counts as "set" (the reply follows the calibration by < 1 s).
+SE_CLOCK_TOLERANCE_S = 120
+
 
 def _is_plausible_session_ts(ts: Any, now: float | None = None) -> bool:
     """Return False when *ts* lies more than a day in the future.
@@ -565,7 +591,12 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         poll_windows: str = "",
         post_brush_cooldown_h: int = 0,
         clear_after_import: bool = False,
+        daily_poll_time: str = "",
     ) -> None:
+        # Daily mode: no interval; polls are triggered by async_daily_poll().
+        self._daily_poll_time: _dtime | None = _parse_daily_poll_time(daily_poll_time)
+        if self._daily_poll_time is not None:
+            update_interval = 0
         super().__init__(
             hass,
             _LOGGER,
@@ -642,6 +673,21 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         self._cooldown_until: float = 0.0
         # Send 0202 (clearRunningDate) once the brush's stored sessions are imported.
         self._clear_after_import: bool = clear_after_import
+        # Daily mode retry state (cancel callback of the pending retry, attempts so far).
+        self._daily_retry_unsub: Callable[[], None] | None = None
+        self._daily_retries: int = 0
+        # Set on entry unload: an attempt still running must not schedule a retry.
+        self._daily_stopped: bool = False
+        # Oclean SE: index into SE_CLOCK_METHODS (calibration command in use) and
+        # whether the clock read back from 0302 has ever matched HA's time with it.
+        self._se_clock_method_idx: int = 0
+        self._se_clock_ok: bool = False
+        # Oclean SE: method whose calibration write succeeded in the current poll.
+        # Only that method may be judged by the 0302 clock read-back.
+        self._se_calibration_sent: str | None = None
+        # Model ID read from DIS in the current poll. _last_raw has no model before
+        # the first successful poll; calibration needs it to pick the SE command.
+        self._dis_model_id: str | None = None
 
     # ------------------------------------------------------------------
     # DataUpdateCoordinator interface
@@ -896,7 +942,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     subscribed.append(char_uuid)
                 except Exception:  # noqa: BLE001
                     pass
-            await self._calibrate_time(client)
+            await self._calibrate_time(client, force=True)
             for char_uuid in subscribed:
                 with contextlib.suppress(Exception):
                     await client.stop_notify(char_uuid)
@@ -1152,6 +1198,59 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         return None
 
+    @property
+    def daily_poll_time(self) -> _dtime | None:
+        """Time of the scheduled daily poll, or None when the interval is used."""
+        return self._daily_poll_time
+
+    async def async_daily_poll(self, _now: Any = None) -> None:
+        """Scheduled daily poll (time-change listener); starts a fresh retry cycle."""
+        self._cancel_daily_retry()
+        self._daily_retries = 0
+        await self._daily_attempt()
+
+    async def _daily_retry(self, _now: Any) -> None:
+        self._daily_retry_unsub = None
+        await self._daily_attempt()
+
+    async def _daily_attempt(self) -> None:
+        """Poll once; if the brush is not reachable, retry every 15 min (8x)."""
+        if self._daily_stopped:
+            return
+        await self.async_poll_now()
+        # The entry can be unloaded (e.g. reloaded by an options change) while the
+        # poll runs; a retry scheduled now would outlive it and poll the brush again.
+        if self._daily_stopped:
+            return
+        if self.last_poll_successful:
+            self._daily_retries = 0
+            return
+        if self._daily_retries >= DAILY_POLL_MAX_RETRIES:
+            self._log.warning(
+                "daily poll failed %d times – next attempt at the scheduled time tomorrow",
+                self._daily_retries + 1,
+            )
+            self._daily_retries = 0
+            return
+        self._daily_retries += 1
+        self._log.info(
+            "daily poll failed (brush not reachable) – retry %d/%d in %d min",
+            self._daily_retries,
+            DAILY_POLL_MAX_RETRIES,
+            DAILY_POLL_RETRY_INTERVAL_S // 60,
+        )
+        self._daily_retry_unsub = async_call_later(self.hass, DAILY_POLL_RETRY_INTERVAL_S, self._daily_retry)
+
+    def _cancel_daily_retry(self) -> None:
+        if self._daily_retry_unsub is not None:
+            self._daily_retry_unsub()
+            self._daily_retry_unsub = None
+
+    def async_shutdown_daily(self) -> None:
+        """Cancel a pending daily retry and stop scheduling new ones (entry unload)."""
+        self._daily_stopped = True
+        self._cancel_daily_retry()
+
     async def async_poll_now(self) -> None:
         """User-requested poll: bypass window/cooldown restrictions once.
 
@@ -1216,6 +1315,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self._daily_brush_seconds = stored.get("daily_brush_seconds", 0)
             self._brush_head_sw_count = stored.get("brush_head_sw_count", 0)
             self._active_scheme_pnum = stored.get("active_scheme_pnum")
+            se_idx = stored.get("se_clock_method_idx", 0)
+            if isinstance(se_idx, int) and 0 <= se_idx < len(SE_CLOCK_METHODS):
+                self._se_clock_method_idx = se_idx
+            self._se_clock_ok = bool(stored.get("se_clock_ok", False))
             # Upgrade from a version without events: sessions already imported
             # into statistics are not announced again.
             if "last_event_ts" not in stored:
@@ -1279,6 +1382,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 "daily_brush_seconds": self._daily_brush_seconds,
                 "brush_head_sw_count": self._brush_head_sw_count,
                 "active_scheme_pnum": self._active_scheme_pnum,
+                "se_clock_method_idx": self._se_clock_method_idx,
+                "se_clock_ok": self._se_clock_ok,
                 "last_event_ts": self._last_event_ts,
                 "last_session": last_session,
             }
@@ -1301,6 +1406,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         self.last_poll_successful = True
         stream_complete = bool(collected.pop(_STORED_STREAM_COMPLETE, False))
+        self._check_se_clock(collected)
         collected[DATA_LAST_POLL] = int(time.time())
         if DATA_BATTERY in collected:
             collected[DATA_BATTERY_UPDATED] = collected[DATA_LAST_POLL]
@@ -1487,6 +1593,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         """Perform GATT operations and return all fetched brush session records."""
         cached_model = self._last_raw.get(DATA_MODEL_ID)
         self._protocol = protocol_for_model(cached_model)
+        self._se_calibration_sent = None
         self._log.debug(
             "poll start: mac=%s ts=%d protocol=%s (model=%s)",
             self._mac,
@@ -1563,6 +1670,21 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         stream = T1StreamAssembler()
         settings = SettingsFrameAssembler()
 
+        def _accept_settings(frame: bytes) -> None:
+            """Merge a reassembled 0302 frame; the Oclean SE frame also carries its clock."""
+            _accept(parse_device_settings_frame(frame))
+            model_id = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None)
+            if not is_se_model(model_id):
+                return
+            se_clock = parse_se_clock(frame)
+            if se_clock is not None:
+                collected[DATA_SE_CLOCK] = se_clock
+                log.debug(
+                    "SE brush clock: %s (host %s)",
+                    datetime.datetime.fromtimestamp(se_clock).strftime("%Y-%m-%d %H:%M:%S"),
+                    datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                )
+
         def _accept(parsed: dict[str, Any]) -> None:
             """Merge one parsed dict into collected/all_sessions (shared logic)."""
             if not parsed:
@@ -1609,7 +1731,14 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             inline = payload[5:]  # bytes already in this packet (from record byte 0)
             model_id = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None)
             parse_fn, parser_name = select_t1_parser(model_id, inline)
-            stream.start(inline, record_count, src, allows_short_records(model_id), parse_fn)
+            stream.start(
+                inline,
+                record_count,
+                src,
+                allows_short_records(model_id),
+                parse_fn,
+                record_size=record_size_for_model(model_id),
+            )
             log.debug(
                 "*B# header: count=%d, expected=%d bytes, inline=%d bytes, parser=%s",
                 record_count,
@@ -1656,7 +1785,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 if not was_framing:
                     log.debug("0302 '#' frame: expecting %d data bytes", settings.expected)
                 if frame is not None:
-                    _accept(parse_device_settings_frame(frame))
+                    _accept_settings(frame)
                     _reply_complete()
                 return
 
@@ -1684,7 +1813,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             """
             if settings.in_progress:
                 log.debug("0302 partial flush: %d/%d bytes", len(settings.buf), settings.expected)
-                _accept(parse_device_settings_frame(settings.take()))
+                _accept_settings(settings.take())
             if stream.in_progress and stream.buf:
                 # split_t1_records drops an incomplete trailing fragment itself.
                 log.debug(
@@ -1924,6 +2053,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         # Update protocol profile based on the freshly read model ID.
         model_id = collected.get(DATA_MODEL_ID)
+        self._dis_model_id = model_id or None
         new_protocol = protocol_for_model(model_id)
         if new_protocol is not self._protocol:
             self._log.debug(
@@ -2096,7 +2226,78 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         await asyncio.sleep(BLE_COMMAND_REPLY_WAIT)
         self._log.debug("clock probe done, calibrating now")
 
-    async def _calibrate_time(self, client: BleakClient) -> None:
+    def _se_calibration_cmd(self, force: bool) -> tuple[str, bytes] | None:
+        """``(method, command)`` to calibrate the Oclean SE, or None to skip calibrating.
+
+        TYPE1's ``0201`` + datetime resets the SE clock to its factory default
+        (device logs), so the SE gets a Unix timestamp. Which command takes it is
+        found at run time (``_check_se_clock``): SE_CLOCK_METHODS in order.
+        *force* (Sync Time button) uses the method in use as well, and the first
+        method when every method failed ("none"), so the button always sends one.
+        """
+        method = SE_CLOCK_METHODS[self._se_clock_method_idx]
+        if force and method == "none":
+            method = SE_CLOCK_METHODS[0]
+        timestamp = int(time.time())
+        if method == "020e_unix":
+            prefix = CMD_CALIBRATE_TIME_PREFIX
+        elif method == "0201_unix":
+            prefix = CMD_CALIBRATE_TIME_T1_PREFIX
+        else:
+            self._log.debug("SE time calibration skipped (no method sets the brush clock)")
+            return None
+        self._log.debug("SE time calibration (%s, ts=%d)", method, timestamp)
+        return method, prefix + struct.pack(">I", timestamp)
+
+    def _check_se_clock(self, collected: dict[str, Any]) -> None:
+        """Compare the SE clock from 0302 with HA's time; switch method if it is off.
+
+        The 0302 reply comes ~0.5 s after the calibration, so a working method
+        reads back HA's time. A clock still at the factory default means the
+        command did not set it: try the next one on the next poll. Once a method
+        has worked it is kept (a later bad reading is only logged).
+
+        A method is judged only when its write succeeded in this poll: a failed
+        write, or a poll that calibrated before the model was known, says nothing
+        about the method.
+        """
+        if not is_se_model(collected.get(DATA_MODEL_ID) or self._last_raw.get(DATA_MODEL_ID)):
+            return
+        se_clock = collected.pop(DATA_SE_CLOCK, None)
+        if se_clock is None:
+            return
+        offset = int(se_clock - time.time())
+        method = SE_CLOCK_METHODS[self._se_clock_method_idx]
+        if method not in ("none", self._se_calibration_sent):
+            self._log.debug(
+                "SE brush clock offset %+d s not judged: %s was not sent in this poll (sent: %s)",
+                offset,
+                method,
+                self._se_calibration_sent,
+            )
+            return
+        if abs(offset) <= SE_CLOCK_TOLERANCE_S:
+            if not self._se_clock_ok:
+                self._log.info("SE brush clock set correctly with %s (offset %+d s)", method, offset)
+            self._se_clock_ok = True
+            return
+        if self._se_clock_ok or method == "none":
+            self._log.warning(
+                "SE brush clock is off by %+d s (method %s). Sessions brushed now get a wrong date; "
+                "press Sync Time or set the clock with the Oclean app.",
+                offset,
+                method,
+            )
+            return
+        self._se_clock_method_idx = min(self._se_clock_method_idx + 1, len(SE_CLOCK_METHODS) - 1)
+        self._log.warning(
+            "SE brush clock is off by %+d s after calibration with %s – trying %s on the next poll",
+            offset,
+            method,
+            SE_CLOCK_METHODS[self._se_clock_method_idx],
+        )
+
+    async def _calibrate_time(self, client: BleakClient, force: bool = False) -> None:
         """Send time-calibration command appropriate for the active protocol.
 
         Type-0 / Unknown:  020E + 4-byte big-endian Unix timestamp  (mo5289B, C3335a.java)
@@ -2105,7 +2306,18 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         The Type-1 payload encodes [year-2000, month, day, hour, min, sec, weekday, tzIndex]
         as plain decimal byte values, where weekday is 0=Sunday..6=Saturday and tzIndex is
         a 1-based index into the Oclean GMT offset table (GMT-12 … GMT+13, 33 entries).
+
+        Oclean SE: Unix timestamp, see _se_calibration_cmd. The model comes from
+        this poll's DIS read when _last_raw has none yet (first poll), so a new SE
+        never gets the TYPE1 ``0201`` + datetime that resets its clock.
         """
+        if is_se_model(self._last_raw.get(DATA_MODEL_ID) or self._dis_model_id):
+            se = self._se_calibration_cmd(force)
+            if se is not None:
+                method, se_cmd = se
+                if await self._write_calibration(client, se_cmd) and not force:
+                    self._se_calibration_sent = method
+            return
         if self._protocol.uses_t1_calibration:
             now = datetime.datetime.now().astimezone()
             utc_offset = now.utcoffset()
@@ -2153,11 +2365,14 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         self._log.debug("time calibration sent (ts=%d)", timestamp)
         return CMD_CALIBRATE_TIME_PREFIX + struct.pack(">I", timestamp)
 
-    async def _write_calibration(self, client: BleakClient, cal_cmd: bytes) -> None:
+    async def _write_calibration(self, client: BleakClient, cal_cmd: bytes) -> bool:
+        """Write a calibration command; return False (and log) when the write failed."""
         try:
             await client.write_gatt_char(self._protocol.write_char, cal_cmd, response=True)
         except Exception as err:  # noqa: BLE001
             self._log.warning("time calibration failed: %s (%s)", err, type(err).__name__)
+            return False
+        return True
 
     async def _subscribe_notifications(
         self, client: BleakClient, handler: Callable[[Any, bytearray], None]
