@@ -225,8 +225,15 @@ async def test_se_forced_sync_calibrates_even_after_methods_exhausted():
     assert cmd[:2] == CMD_CALIBRATE_TIME_PREFIX
 
 
+def _check(coord, clock: int) -> None:
+    """Clock read-back after a poll that sent the current method."""
+    coord._se_calibration_sent = SE_CLOCK_METHODS[coord._se_clock_method_idx]
+    coord._check_se_clock({DATA_MODEL_ID: "OCLEANY2", DATA_SE_CLOCK: clock})
+
+
 def test_clock_check_keeps_working_method():
     coord = _se_coordinator(0)
+    coord._se_calibration_sent = "020e_unix"
     coord._check_se_clock({DATA_MODEL_ID: "OCLEANY2", DATA_SE_CLOCK: int(time.time()) - 3})
     assert coord._se_clock_method_idx == 0
     assert coord._se_clock_ok is True
@@ -234,21 +241,21 @@ def test_clock_check_keeps_working_method():
 
 def test_clock_check_advances_on_reset_clock():
     coord = _se_coordinator(0)
-    coord._check_se_clock({DATA_MODEL_ID: "OCLEANY2", DATA_SE_CLOCK: _RESET_CLOCK_TS})
+    _check(coord, _RESET_CLOCK_TS)
     assert coord._se_clock_method_idx == 1
     assert coord._se_clock_ok is False
-    coord._check_se_clock({DATA_MODEL_ID: "OCLEANY2", DATA_SE_CLOCK: _RESET_CLOCK_TS})
+    _check(coord, _RESET_CLOCK_TS)
     assert coord._se_clock_method_idx == 2
     # last method ("none") is kept
-    coord._check_se_clock({DATA_MODEL_ID: "OCLEANY2", DATA_SE_CLOCK: _RESET_CLOCK_TS})
+    _check(coord, _RESET_CLOCK_TS)
     assert coord._se_clock_method_idx == 2
 
 
 def test_clock_check_does_not_advance_once_a_method_was_confirmed():
     """A later wrong reading (e.g. after a battery swap) must not drop a confirmed method."""
     coord = _se_coordinator(0)
-    coord._check_se_clock({DATA_MODEL_ID: "OCLEANY2", DATA_SE_CLOCK: int(time.time())})
-    coord._check_se_clock({DATA_MODEL_ID: "OCLEANY2", DATA_SE_CLOCK: _RESET_CLOCK_TS})
+    _check(coord, int(time.time()))
+    _check(coord, _RESET_CLOCK_TS)
     assert coord._se_clock_method_idx == 0
 
 
@@ -256,3 +263,49 @@ def test_clock_check_ignores_other_models():
     coord = _se_coordinator(0)
     coord._check_se_clock({DATA_MODEL_ID: "OCLEANY3M", DATA_SE_CLOCK: _RESET_CLOCK_TS})
     assert coord._se_clock_method_idx == 0
+
+
+def test_clock_check_does_not_judge_a_method_that_was_not_sent():
+    """A failed write, or a first poll calibrated before the model was known,
+    must not make the coordinator give up a method it never tried."""
+    coord = _se_coordinator(0)
+    coord._se_calibration_sent = None
+    coord._check_se_clock({DATA_MODEL_ID: "OCLEANY2", DATA_SE_CLOCK: _RESET_CLOCK_TS})
+    assert coord._se_clock_method_idx == 0
+    assert coord._se_clock_ok is False
+
+
+@pytest.mark.asyncio
+async def test_first_poll_calibrates_se_from_dis_model():
+    """_last_raw has no model before the first successful poll: the DIS model of
+    this poll must select the SE calibration, not TYPE1's resetting 0201 datetime."""
+    coord = _make_coordinator()
+    coord._protocol = TYPE1
+    coord._dis_model_id = "OCLEANY2"
+    client = AsyncMock()
+    await coord._calibrate_time(client)
+    cmd = client.write_gatt_char.call_args.args[1]
+    assert cmd[:2] == CMD_CALIBRATE_TIME_PREFIX
+    assert len(cmd) == 6
+    assert coord._se_calibration_sent == "020e_unix"
+
+
+@pytest.mark.asyncio
+async def test_failed_se_calibration_write_is_not_recorded():
+    coord = _se_coordinator(0)
+    client = AsyncMock()
+    client.write_gatt_char.side_effect = TimeoutError
+    await coord._calibrate_time(client)
+    assert coord._se_calibration_sent is None
+
+
+@pytest.mark.asyncio
+async def test_forced_sync_uses_the_method_in_use():
+    """Sync Time sends the method that works, not always the first one."""
+    coord = _se_coordinator(1)
+    client = AsyncMock()
+    await coord._calibrate_time(client, force=True)
+    cmd = client.write_gatt_char.call_args.args[1]
+    assert cmd[:2] == CMD_CALIBRATE_TIME_T1_PREFIX
+    assert len(cmd) == 6
+    assert coord._se_calibration_sent is None  # a button press is not a poll

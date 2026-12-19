@@ -654,6 +654,12 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # whether the clock read back from 0302 has ever matched HA's time with it.
         self._se_clock_method_idx: int = 0
         self._se_clock_ok: bool = False
+        # Oclean SE: method whose calibration write succeeded in the current poll.
+        # Only that method may be judged by the 0302 clock read-back.
+        self._se_calibration_sent: str | None = None
+        # Model ID read from DIS in the current poll. _last_raw has no model before
+        # the first successful poll; calibration needs it to pick the SE command.
+        self._dis_model_id: str | None = None
 
     # ------------------------------------------------------------------
     # DataUpdateCoordinator interface
@@ -1491,6 +1497,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         """Perform GATT operations and return all fetched brush session records."""
         cached_model = self._last_raw.get(DATA_MODEL_ID)
         self._protocol = protocol_for_model(cached_model)
+        self._se_calibration_sent = None
         self._log.debug(
             "poll start: mac=%s ts=%d protocol=%s (model=%s)",
             self._mac,
@@ -1925,6 +1932,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         # Update protocol profile based on the freshly read model ID.
         model_id = collected.get(DATA_MODEL_ID)
+        self._dis_model_id = model_id or None
         new_protocol = protocol_for_model(model_id)
         if new_protocol is not self._protocol:
             self._log.debug(
@@ -2097,15 +2105,18 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         await asyncio.sleep(BLE_COMMAND_REPLY_WAIT)
         self._log.debug("clock probe done, calibrating now")
 
-    def _se_calibration_cmd(self, force: bool) -> bytes | None:
-        """Calibration command for the Oclean SE, or None to skip calibrating.
+    def _se_calibration_cmd(self, force: bool) -> tuple[str, bytes] | None:
+        """``(method, command)`` to calibrate the Oclean SE, or None to skip calibrating.
 
         TYPE1's ``0201`` + datetime resets the SE clock to its factory default
         (device logs), so the SE gets a Unix timestamp. Which command takes it is
         found at run time (``_check_se_clock``): SE_CLOCK_METHODS in order.
-        *force* (Sync Time button) always sends the first method.
+        *force* (Sync Time button) uses the method in use as well, and the first
+        method when every method failed ("none"), so the button always sends one.
         """
-        method = SE_CLOCK_METHODS[0] if force else SE_CLOCK_METHODS[self._se_clock_method_idx]
+        method = SE_CLOCK_METHODS[self._se_clock_method_idx]
+        if force and method == "none":
+            method = SE_CLOCK_METHODS[0]
         timestamp = int(time.time())
         if method == "020e_unix":
             prefix = CMD_CALIBRATE_TIME_PREFIX
@@ -2114,8 +2125,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         else:
             self._log.debug("SE time calibration skipped (no method sets the brush clock)")
             return None
-        self._log.debug("SE time calibration sent (%s, ts=%d)", method, timestamp)
-        return prefix + struct.pack(">I", timestamp)
+        self._log.debug("SE time calibration (%s, ts=%d)", method, timestamp)
+        return method, prefix + struct.pack(">I", timestamp)
 
     def _check_se_clock(self, collected: dict[str, Any]) -> None:
         """Compare the SE clock from 0302 with HA's time; switch method if it is off.
@@ -2124,6 +2135,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         reads back HA's time. A clock still at the factory default means the
         command did not set it: try the next one on the next poll. Once a method
         has worked it is kept (a later bad reading is only logged).
+
+        A method is judged only when its write succeeded in this poll: a failed
+        write, or a poll that calibrated before the model was known, says nothing
+        about the method.
         """
         if not is_se_model(collected.get(DATA_MODEL_ID) or self._last_raw.get(DATA_MODEL_ID)):
             return
@@ -2132,6 +2147,14 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             return
         offset = int(se_clock - time.time())
         method = SE_CLOCK_METHODS[self._se_clock_method_idx]
+        if method not in ("none", self._se_calibration_sent):
+            self._log.debug(
+                "SE brush clock offset %+d s not judged: %s was not sent in this poll (sent: %s)",
+                offset,
+                method,
+                self._se_calibration_sent,
+            )
+            return
         if abs(offset) <= SE_CLOCK_TOLERANCE_S:
             if not self._se_clock_ok:
                 self._log.info("SE brush clock set correctly with %s (offset %+d s)", method, offset)
@@ -2163,12 +2186,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         as plain decimal byte values, where weekday is 0=Sunday..6=Saturday and tzIndex is
         a 1-based index into the Oclean GMT offset table (GMT-12 … GMT+13, 33 entries).
 
-        Oclean SE: Unix timestamp, see _se_calibration_cmd.
+        Oclean SE: Unix timestamp, see _se_calibration_cmd. The model comes from
+        this poll's DIS read when _last_raw has none yet (first poll), so a new SE
+        never gets the TYPE1 ``0201`` + datetime that resets its clock.
         """
-        if is_se_model(self._last_raw.get(DATA_MODEL_ID)):
-            se_cmd = self._se_calibration_cmd(force)
-            if se_cmd is not None:
-                await self._write_calibration(client, se_cmd)
+        if is_se_model(self._last_raw.get(DATA_MODEL_ID) or self._dis_model_id):
+            se = self._se_calibration_cmd(force)
+            if se is not None:
+                method, se_cmd = se
+                if await self._write_calibration(client, se_cmd) and not force:
+                    self._se_calibration_sent = method
             return
         if self._protocol.uses_t1_calibration:
             now = datetime.datetime.now().astimezone()
@@ -2217,11 +2244,14 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         self._log.debug("time calibration sent (ts=%d)", timestamp)
         return CMD_CALIBRATE_TIME_PREFIX + struct.pack(">I", timestamp)
 
-    async def _write_calibration(self, client: BleakClient, cal_cmd: bytes) -> None:
+    async def _write_calibration(self, client: BleakClient, cal_cmd: bytes) -> bool:
+        """Write a calibration command; return False (and log) when the write failed."""
         try:
             await client.write_gatt_char(self._protocol.write_char, cal_cmd, response=True)
         except Exception as err:  # noqa: BLE001
             self._log.warning("time calibration failed: %s (%s)", err, type(err).__name__)
+            return False
+        return True
 
     async def _subscribe_notifications(
         self, client: BleakClient, handler: Callable[[Any, bytearray], None]
