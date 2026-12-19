@@ -268,6 +268,8 @@ BATTERY_VOLTAGE_MAX_MV = 4500
 # Sessions stored on the brush: record count from the 0307 *B# header. The brush
 # keeps them until 0202 (clearRunningDate), which the integration never sends.
 DATA_STORED_SESSIONS = "stored_sessions"
+#: Oclean SE: brush clock (Unix seconds) read back from the 0302 reply; poll-internal.
+DATA_SE_CLOCK = "se_clock"
 DATA_LAST_POLL = "last_poll"  # Unix timestamp (seconds) of the last successful BLE poll
 DATA_DURATION_RATIO = "duration_ratio"  # int 0-100+: duration/240*100 (APK: MineReportModel.timeLongRatio)
 

@@ -142,6 +142,35 @@ LEGACY = DeviceProtocol(
 #: Models whose *B# records use the Air 1 layout (APK g/f mode 1).
 A1_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANA1", "OCLEANA1a", "OCLEANA1b", "OCLEANA1c", "OCLEANA1d"})
 
+#: Oclean SE (OCLEANY2). Confirmed from device logs (FW 1.0.0.7, Rev.D):
+#: - the 0307 ``*B#`` stream carries **40-byte** records whose first 4 bytes are
+#:   a big-endian Unix timestamp; the rest is the Air 1 layout shifted by 2
+#:   (see ``parser.parse_se_record``);
+#: - the '#'-framed 0302 reply is 27 bytes; bytes 0-3 are the brush clock as a
+#:   big-endian Unix timestamp (the date at 16-21 is only an echo of 0201);
+#: - TYPE1's ``0201`` + 8-byte datetime does NOT set that clock: right after it
+#:   the clock reads 2016-05-27 04:24:30 (the factory default) and every session
+#:   brushed afterwards is stamped relative to it. The coordinator therefore
+#:   uses its own calibration for SE (``SE_CLOCK_METHODS``) and checks the
+#:   result against the clock in the 0302 reply.
+SE_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANY2"})
+
+#: Calibration commands tried in order for SE models until the brush clock read
+#: back from 0302 matches HA's time. "none" = stop calibrating (the clock is at
+#: least no longer reset on every poll).
+SE_CLOCK_METHODS: tuple[str, ...] = ("020e_unix", "0201_unix", "none")
+
+
+def is_se_model(model_id: str | None) -> bool:
+    """True for the Oclean SE family (40-byte Unix-timestamp records)."""
+    return bool(model_id) and model_id in SE_RECORD_MODELS
+
+
+#: Models that must not get the brush-scheme select: their pNum family
+#: (21-50 for the SE) has no known gear table, and the TYPE1 scheme packets
+#: are not acknowledged by the brush ("no ACK" in device logs).
+NO_SCHEME_MODELS: frozenset[str] = SE_RECORD_MODELS
+
 #: Unknown – fallback for unrecognised or absent model IDs.
 #: Subscribes to all known characteristics and sends all known commands so
 #: that new devices produce useful debug logs and degrade gracefully.
@@ -247,6 +276,8 @@ _MODEL_MAP: dict[str, DeviceProtocol] = {
     #   older         -> 1 (0306 + 0301)    <- NOT supported by TYPE1
     # So current firmware works; a pre-1.0.0.4 device would need 0306 instead
     # of 0307. No such device has been reported (issue #141).
+    # Record layout, clock and calibration differ from the rest of TYPE1:
+    # see SE_RECORD_MODELS below.
     # ------------------------------------------------------------------
     "OCLEANY2": TYPE1,  # Oclean SE             – APK C3391z0 (issue #141)
     # ------------------------------------------------------------------
@@ -350,7 +381,7 @@ def has_gesture_power(hw_revision: str | None) -> bool:
 #: Models handled by APK g/e mode 0 (i/a.java switch cases 26/27) and g/f
 #: mode 1 (Air 1 family). Their stream parser (w/b.e()) always reads
 #: ``count × 42`` bytes: no short records.
-FIXED_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANY3P", "OCLEANY3PD"}) | A1_RECORD_MODELS
+FIXED_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANY3P", "OCLEANY3PD"}) | A1_RECORD_MODELS | SE_RECORD_MODELS
 
 
 def allows_short_records(model_id: str | None) -> bool:
