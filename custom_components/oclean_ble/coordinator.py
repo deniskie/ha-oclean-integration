@@ -666,6 +666,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # Daily mode retry state (cancel callback of the pending retry, attempts so far).
         self._daily_retry_unsub: Callable[[], None] | None = None
         self._daily_retries: int = 0
+        # Set on entry unload: an attempt still running must not schedule a retry.
+        self._daily_stopped: bool = False
 
     # ------------------------------------------------------------------
     # DataUpdateCoordinator interface
@@ -1178,7 +1180,13 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
     async def _daily_attempt(self) -> None:
         """Poll once; if the brush is not reachable, retry every 15 min (8x)."""
+        if self._daily_stopped:
+            return
         await self.async_poll_now()
+        # The entry can be unloaded (e.g. reloaded by an options change) while the
+        # poll runs; a retry scheduled now would outlive it and poll the brush again.
+        if self._daily_stopped:
+            return
         if self.last_poll_successful:
             self._daily_retries = 0
             return
@@ -1204,7 +1212,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             self._daily_retry_unsub = None
 
     def async_shutdown_daily(self) -> None:
-        """Cancel a pending daily retry (entry unload)."""
+        """Cancel a pending daily retry and stop scheduling new ones (entry unload)."""
+        self._daily_stopped = True
         self._cancel_daily_retry()
 
     async def async_poll_now(self) -> None:

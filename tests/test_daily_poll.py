@@ -92,3 +92,22 @@ async def test_daily_retry_stops_after_success(monkeypatch):
     while callbacks:
         await callbacks.pop(0)(None)
     assert coord._daily_retries == 0
+
+
+@pytest.mark.asyncio
+async def test_no_retry_after_unload_during_poll(monkeypatch):
+    """An options change reloads the entry while the daily poll runs: the old
+    coordinator must not schedule a retry that outlives the unload."""
+    import custom_components.oclean_ble.coordinator as mod
+
+    scheduled = []
+    monkeypatch.setattr(mod, "async_call_later", lambda _h, delay, cb: scheduled.append(cb) or (lambda: None))
+    coord = _make_coordinator()
+
+    async def _fail_after_unload():
+        coord.async_shutdown_daily()  # entry unloaded while the poll is in flight
+        coord.last_poll_successful = False
+
+    coord.async_poll_now = _fail_after_unload
+    await coord.async_daily_poll()
+    assert scheduled == []
