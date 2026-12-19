@@ -114,7 +114,7 @@ class OcleanConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignor
                         CONF_MAC_ADDRESS: self._mac,
                         CONF_DEVICE_NAME: self._name,
                         CONF_POLL_INTERVAL: poll_interval,
-                        CONF_CLEAR_AFTER_IMPORT: True,
+                        CONF_CLEAR_AFTER_IMPORT: False,
                     },
                 )
 
@@ -174,7 +174,7 @@ class OcleanConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignor
                         CONF_MAC_ADDRESS: mac,
                         CONF_DEVICE_NAME: self._name,
                         CONF_POLL_INTERVAL: poll_interval,
-                        CONF_CLEAR_AFTER_IMPORT: True,
+                        CONF_CLEAR_AFTER_IMPORT: False,
                     },
                 )
 
@@ -220,7 +220,7 @@ class OcleanConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignor
                             CONF_MAC_ADDRESS: mac,
                             CONF_DEVICE_NAME: user_input.get(CONF_DEVICE_NAME, "Oclean"),
                             CONF_POLL_INTERVAL: poll_interval,
-                            CONF_CLEAR_AFTER_IMPORT: True,
+                            CONF_CLEAR_AFTER_IMPORT: False,
                         },
                     )
 

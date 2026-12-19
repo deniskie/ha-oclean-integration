@@ -8,6 +8,18 @@
 - **Oclean SE: the brush clock is no longer reset on every poll.** TYPE1's `0201` + datetime set the SE clock back to its factory default (2016-05-27), so sessions got that date. The SE now gets a Unix-timestamp calibration (`020E`, then `0201` + timestamp); the clock read back from the 0302 reply (bytes 0-3) decides which one is kept. Sessions still dated before 2020 are skipped.
 - **Oclean SE: no brush-scheme select.** It offered the Oclean X programmes (pNum 72-89); the SE uses its own family (21-50) and did not acknowledge the packets.
 
+## [v1.7.0] – 2026-12-18
+
+First full release of the 1.7.0 line. It contains everything from the v1.7.0b1
+and v1.7.0b2 betas (see below) plus the fixes from the HACS default review (#15726).
+
+### Fixes
+
+- **Brush schemes are no longer written to the wrong brush family (HACS review #15726).** The *Brush Scheme* select and the `set_custom_scheme` action are now offered only for models with a confirmed scheme list (currently `OCLEANY3M`, `OCLEANY3`/`S`/`T`, `OCLEANY5`). Other brushes (Oclean X Pro/Elite, X Ultra, Air 1, unrecognised models) no longer get the select, and the action raises instead of sending another family's programme numbers to them.
+- **No clock command is sent before the brush model is known (HACS review #15726).** On the very first poll the integration now reads the device model first, so a Type-1 brush is never sent the Type-0 `020E` time command. While the model is still unknown, time calibration is skipped and the *Sync Time* button reports that the model is not known yet.
+- **Deleting sessions on the brush after import is now off by default (HACS review #15726).** New installations no longer delete the brush's stored sessions unless you turn the option on under *Configure*. **Only turn it on if you do not use the Oclean app**, which can no longer fetch deleted sessions. Existing installations are unchanged.
+- **Brush-head lifetime write confirmed on hardware (#209).** The *Brush Head Lifetime* value (in minutes of brushing, fixed in the betas) was verified end-to-end on an Oclean X (`OCLEANY3M`, firmware 1.0.0.20): setting 200 is read back as 200.
+
 ## [v1.7.0b2] – 2026-12-13 (beta)
 
 ### New

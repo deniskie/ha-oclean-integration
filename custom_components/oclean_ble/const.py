@@ -476,9 +476,11 @@ A1_PRESET_PLANS: dict[int, tuple[int, tuple[int, ...]]] = {
     49: (80, (2, 2, 1, 1)),
 }
 
-# Per-model scheme dict overrides.  Models not listed fall back to OCLEANY3M_SCHEMES
-# (which covers all other TYPE1 devices: OCLEANY3M*, OCLEANY3P*, OCLEANY3D*, OCLEANX20, …).
+# Per-model scheme dict.  Only models with their own confirmed scheme list are
+# listed; a model that is not here gets no scheme select and no scheme write, so
+# we never guess another family's presets (HACS review #15726).
 SCHEMES_BY_MODEL: dict[str, dict[int, tuple[str, list[tuple[int, int]]]]] = {
+    "OCLEANY3M": OCLEANY3M_SCHEMES,  # confirmed on an OCLEANY3M
     "OCLEANY3": OCLEANY3_SCHEMES,  # has exclusive pnum 90
     "OCLEANY3S": OCLEANY3_SCHEMES,
     "OCLEANY3T": OCLEANY3_SCHEMES,

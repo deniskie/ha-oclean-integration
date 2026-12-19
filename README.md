@@ -188,7 +188,7 @@ All options are under **Settings → Devices & Services → Oclean → Configure
 | Poll interval | 300 s | 60–86400 s, or `0` for [manual polling only](#manual-polling) |
 | Poll windows | none | Up to 3 time windows (e.g. morning and evening); outside them the brush is not polled |
 | Post-brush cooldown | 0 h (off) | After a new session, pause polling for this many hours |
-| Delete sessions on the brush after import | on for new setups, off for setups made before this option existed | After the sessions are imported, delete them from the brush, as the Oclean app does after each sync. This keeps the brush's memory from filling up. **Turn it off if you also use the Oclean app**: the app can no longer fetch sessions that were deleted. Nothing is deleted if a session was not imported or the transfer was incomplete |
+| Delete sessions on the brush after import | off | After the sessions are imported, delete them from the brush, as the Oclean app does after each sync. This keeps the brush's memory from filling up. **Only turn it on if you do not use the Oclean app**: the app can no longer fetch sessions that were deleted. Nothing is deleted if a session was not imported or the transfer was incomplete |
 
 ### Manual polling
 

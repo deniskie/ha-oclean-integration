@@ -12,6 +12,7 @@ APK 4.0.8, handler g/e (Y3P/Y3PD, mode 0):
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -147,6 +148,8 @@ async def test_query_commands_wait_for_reply_before_next():
 def _scheme_coord():
     coord = _make_coordinator()
     coord._save_store = AsyncMock()
+    # A model with a confirmed scheme list, so the model guard permits the write.
+    coord.data = SimpleNamespace(model_id="OCLEANY3M")
     return coord
 
 
