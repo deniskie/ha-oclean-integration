@@ -35,6 +35,8 @@ class FakeBleakClient:
         self.brush = brush
         self.is_connected = True
         self._handlers: dict[str, Handler] = {}
+        self.missing_chars = brush.take_missing_chars()
+        self.clear_cache = AsyncMock(return_value=True)
         # _clear_cccd exits early when the characteristic is unknown (as in _make_bleak_client).
         self.services = MagicMock()
         self.services.get_characteristic.return_value = None
@@ -48,7 +50,12 @@ class FakeBleakClient:
         ):
             setattr(self, name, AsyncMock(wraps=getattr(self, f"_{name}")))
 
+    def _check_cached(self, uuid: str) -> None:
+        if uuid in self.missing_chars:
+            raise BleakError(f"Characteristic {uuid} was not found!")
+
     async def _write_gatt_char(self, uuid: str, data: bytes | bytearray, response: bool = False) -> None:
+        self._check_cached(str(uuid))
         loop = asyncio.get_running_loop()
         for reply_uuid, payload in self.brush.handle_write(str(uuid), bytes(data)):
             loop.call_soon(self._deliver, reply_uuid, payload)
@@ -60,6 +67,7 @@ class FakeBleakClient:
 
     async def _start_notify(self, uuid: str, handler: Handler) -> None:
         uuid = str(uuid)
+        self._check_cached(uuid)
         profile = self.brush.profile
         if uuid == SEND_BRUSH_CMD_UUID:
             raise BleakError("Operation is not supported")
@@ -77,6 +85,7 @@ class FakeBleakClient:
 
     async def _read_gatt_char(self, uuid: str) -> bytearray:
         uuid = str(uuid)
+        self._check_cached(uuid)
         if uuid == BATTERY_CHAR_UUID:
             return bytearray([self.brush.battery & 0xFF])
         if uuid == READ_NOTIFY_CHAR_UUID:

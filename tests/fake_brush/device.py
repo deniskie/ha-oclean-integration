@@ -81,6 +81,15 @@ class FakeOcleanBrush:
         self._now = now
         self._stale = bytes(PACKET_SIZE)
         self.head_reset_reply: bytes | None = _OK  # None: the brush does not answer 020F
+        # Host GATT cache without fbb89/fbb90 for the next N connections (issue #216).
+        self.stale_gatt_connections = 0
+
+    def take_missing_chars(self) -> frozenset[str]:
+        """Characteristics the host cache lacks on the connection being opened."""
+        if self.stale_gatt_connections <= 0:
+            return frozenset()
+        self.stale_gatt_connections -= 1
+        return frozenset({SEND_BRUSH_CMD_UUID, RECEIVE_BRUSH_UUID})
 
     # -- user actions -------------------------------------------------------
 

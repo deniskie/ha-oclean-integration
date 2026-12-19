@@ -41,6 +41,7 @@ class PollResult:
     data: Any
     imported: list[dict] = field(default_factory=list)  # sessions newer than last_session_ts
     client: FakeBleakClient | None = None
+    clients: list[FakeBleakClient] = field(default_factory=list)  # one per connection
 
 
 def make_known_coordinator(model_id: str) -> OcleanCoordinator:
@@ -61,6 +62,7 @@ async def run_fake_poll(coord: OcleanCoordinator, brush: FakeOcleanBrush) -> Pol
 
     async def _connect(*_args: Any, **_kwargs: Any) -> FakeBleakClient:
         result.client = FakeBleakClient(brush)
+        result.clients.append(result.client)
         return result.client
 
     timing_patches = [patch(f"{_MOD}.{name}", _SHORT_WAIT) for name in _TIMINGS]
