@@ -69,7 +69,8 @@ def requirements() -> list[str]:
             continue
         data = json.loads(path.read_text())
         reqs.update(data.get("requirements", []))
-        pending |= set(data.get("dependencies", []))
+        # after_dependencies too: e.g. bluetooth imports hassio (aiohasupervisor).
+        pending |= set(data.get("dependencies", [])) | set(data.get("after_dependencies", []))
     return sorted(reqs)
 
 
@@ -92,6 +93,17 @@ class _ImportCollector(ast.NodeVisitor):
                 self.imports.append((node.lineno, alias.name, []))
 
 
+def _has_name(module, name: str) -> bool:
+    """``from pkg import name`` also works when *name* is a submodule (``components.bluetooth``)."""
+    if hasattr(module, name):
+        return True
+    try:
+        importlib.import_module(f"{module.__name__}.{name}")
+    except ModuleNotFoundError:
+        return False
+    return True
+
+
 def _check_ha_imports() -> list[str]:
     errors = []
     for path in _sources():
@@ -105,7 +117,7 @@ def _check_ha_imports() -> list[str]:
                 errors.append(f"{rel}:{lineno}: cannot import {module}: {err!r}")
                 continue
             errors.extend(
-                f"{rel}:{lineno}: {module} has no attribute {name!r}" for name in names if not hasattr(mod, name)
+                f"{rel}:{lineno}: {module} has no attribute {name!r}" for name in names if not _has_name(mod, name)
             )
     return errors
 
