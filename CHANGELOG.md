@@ -4,6 +4,7 @@
 
 ### New
 
+- **Oclean One (OCLEANX1) support (#221):** sessions are read. The One uses the 40-byte Unix-timestamp records of the Oclean SE (APK handler g/a1); v1.7.0 parsed them as X records and imported nothing. Its clock is set correctly by the normal calibration. Score is computed locally like on the Air 1, including the gesture byte. No brush-scheme select and no brush-head lifetime setting (the app has neither command for the One).
 - **Poll once a day** option: one scheduled poll at a chosen time instead of the interval, retried every 15 min (up to 8 times) while the brush is out of range. Fewer connections save the brush battery; *Update Now* still polls at once.
 
 ### Fixes
