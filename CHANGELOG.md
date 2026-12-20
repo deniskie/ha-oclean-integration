@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Zone levels as attribute (#214):** the *Cleaned Zones* sensor has a `zone_levels` attribute (`covered` / `too_short` / `not_brushed` per zone), the same classification the coverage images use. Dashboard cards can colour zones without repeating the per-model thresholds.
+
 ## [v1.8.1] – 2026-12-20
 
 ### Fixes

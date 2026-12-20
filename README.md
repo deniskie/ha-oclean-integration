@@ -91,7 +91,7 @@ Entity IDs follow `<platform>.<device_name>_<suffix>`; `<device_name>` is the na
 | Last Scheme | `_last_scheme` | Programme used (e.g. "Clean", "Sensitive"); raw number if unknown | – | ✅ |
 | Coverage | `_coverage` | Share of the 8 tooth zones brushed long enough (see [Coverage](#coverage)) | % | ✅ |
 | Duration Rating | `_duration_rating` | **Today's** total brushing time against the recommended 240 s per day, capped at 100 %; resets at midnight (same as the app's daily report) | % | ⚠️ |
-| Cleaned Zones | `_cleaned_zones` | Number of zones (0–8) brushed; per-zone values as attributes | – | ⚠️ |
+| Cleaned Zones | `_cleaned_zones` | Number of zones (0–8) brushed; per-zone values as attributes, plus `zone_levels` (`covered` / `too_short` / `not_brushed`, as in the coverage images) | – | ⚠️ |
 | Zone \<name\> | `_zone_<name>` | One sensor per zone (`upper_left_out`, `upper_left_in`, `lower_left_out`, `lower_left_in`, `upper_right_out`, `upper_right_in`, `lower_right_out`, `lower_right_in`); 0 = not brushed | – | ⚠️ |
 | Pressure | `_pressure` | Average brushing pressure (raw 0–255; older devices only) | – | ⚠️ |
 | Pressure Detail | `_pressure_detail` | Average of the 5 pressure segments; segments as attributes | – | ⚠️ |
@@ -240,33 +240,6 @@ data:
 - New custom programmes get numbers from 230 upwards – the range the official app uses for its own custom programmes, so they never collide with a preset. Programmes created before v1.5.3 (120–229) keep working. Pass an existing `pnum` to overwrite one.
 - `oclean_ble.delete_custom_program` (with `pnum`) removes one. The select's `programs` attribute lists all presets and custom programmes.
 - `oclean_ble.set_custom_scheme` (`entry_id`, `pnum`, `steps`) writes a programme directly to one brush without storing it.
-
-### Recent sessions
-
-`oclean_ble.get_sessions` returns the sessions the integration has read from one brush, oldest first. It keeps the last 30 days, up to 100 sessions, starting with the first poll on this version. `start` and `end` are optional and filter by start time.
-
-```yaml
-action: oclean_ble.get_sessions
-target:
-  device_id: 0123456789abcdef0123456789abcdef
-data:
-  start: "2026-12-14 00:00:00"
-response_variable: result
-```
-
-```yaml
-status: ok
-sessions:
-  - started_at: "2026-12-19T07:15:00+01:00"
-    duration: 128
-    duration_scheduled: 150
-    routine_length: 150
-    score: 92
-    coverage: 100
-    pnum: 72
-```
-
-`started_at` is the start of the session. `duration` is the time actually brushed in seconds, `duration_scheduled` the programme length; `routine_length` repeats it under the name `philips_sonicare_ble` and `quip_ble` use, which [toothbrush-card](https://github.com/mtheli/toothbrush-card) reads. A field the brush did not report is left out. The target can be the brush's device, one of its entities, or an area, floor or label holding exactly one Oclean brush; other devices there are ignored. Instead of a target you can pass `entry_id`.
 
 ---
 
