@@ -283,6 +283,17 @@ def _install_ha_stubs() -> None:
     svc.async_extract_referenced_entity_ids = MagicMock()
     sys.modules["homeassistant.helpers"].service = svc
 
+    # ---- homeassistant.helpers.target (HA 2025.8+) ----
+    tgt = _stub("homeassistant.helpers.target")
+
+    class TargetSelection:
+        def __init__(self, config):
+            self.config = config
+
+    tgt.TargetSelection = TargetSelection
+    tgt.async_extract_referenced_entity_ids = MagicMock()
+    sys.modules["homeassistant.helpers"].target = tgt
+
     # ---- homeassistant.helpers.entity ----
     he = _stub("homeassistant.helpers.entity")
     from enum import StrEnum as _StrEnum

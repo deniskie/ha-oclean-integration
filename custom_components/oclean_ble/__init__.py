@@ -19,7 +19,13 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_change
-from homeassistant.helpers.service import async_extract_referenced_entity_ids
+
+try:  # HA 2025.8+; helpers.service.async_extract_referenced_entity_ids is gone since 2026.8 (#225)
+    from homeassistant.helpers.target import TargetSelection
+    from homeassistant.helpers.target import async_extract_referenced_entity_ids as _extract_target
+except ImportError:  # older HA
+    TargetSelection = None
+    from homeassistant.helpers.service import async_extract_referenced_entity_ids as _extract_call
 
 from .const import (
     CONF_CLEAR_AFTER_IMPORT,
@@ -196,6 +202,13 @@ GET_SESSIONS_SCHEMA = vol.Schema(
 )
 
 
+def _referenced_entity_ids(hass: HomeAssistant, call: ServiceCall):
+    """Resolve a call's target with whichever helper this HA version has (#225)."""
+    if TargetSelection is not None:
+        return _extract_target(hass, TargetSelection(call.data))
+    return _extract_call(hass, call)
+
+
 def _coordinator_for_call(hass: HomeAssistant, call: ServiceCall) -> OcleanCoordinator:
     """The one Oclean coordinator a call targets.
 
@@ -206,7 +219,7 @@ def _coordinator_for_call(hass: HomeAssistant, call: ServiceCall) -> OcleanCoord
     """
     domain_data = hass.data.get(DOMAIN, {})
     candidates = set(call.data.get("entry_id", []))
-    selected = async_extract_referenced_entity_ids(hass, call)
+    selected = _referenced_entity_ids(hass, call)
     ent_reg = er.async_get(hass)
     for entity_id in selected.referenced | selected.indirectly_referenced:
         entity = ent_reg.async_get(entity_id)

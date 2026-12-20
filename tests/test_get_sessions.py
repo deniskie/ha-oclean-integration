@@ -315,7 +315,7 @@ def _call(handler, data, devices=None, entities=None, selected=None):
     with (
         patch("custom_components.oclean_ble.dr.async_get", return_value=dev_reg, create=True),
         patch("custom_components.oclean_ble.er.async_get", return_value=ent_reg, create=True),
-        patch("custom_components.oclean_ble.async_extract_referenced_entity_ids", return_value=sel),
+        patch("custom_components.oclean_ble._referenced_entity_ids", return_value=sel),
     ):
         return asyncio.run(handler(SimpleNamespace(data=GET_SESSIONS_SCHEMA(data))))
 
@@ -414,3 +414,43 @@ def test_bad_targets_raise(data, selected, devices):
 def test_schema_rejects_bad_datetime():
     with pytest.raises(vol.Invalid):
         GET_SESSIONS_SCHEMA({"entry_id": "e1", "start": "yesterday"})
+
+
+class TestReferencedEntityIds:
+    """#225: HA 2026.8 removed helpers.service.async_extract_referenced_entity_ids."""
+
+    def test_uses_target_helper_with_target_selection(self):
+        import custom_components.oclean_ble as integration
+
+        hass = MagicMock()
+        call = SimpleNamespace(data={"device_id": ["dev1"]})
+        sel = SimpleNamespace(referenced=set())
+        with patch.object(integration, "_extract_target", return_value=sel) as extract:
+            assert integration._referenced_entity_ids(hass, call) is sel
+        (called_hass, selection), _ = extract.call_args
+        assert called_hass is hass
+        assert isinstance(selection, integration.TargetSelection)
+        assert selection.config == call.data
+
+    def test_falls_back_to_service_helper_on_old_ha(self):
+        import custom_components.oclean_ble as integration
+
+        hass = MagicMock()
+        call = SimpleNamespace(data={})
+        sel = SimpleNamespace(referenced=set())
+        extract = MagicMock(return_value=sel)
+        with (
+            patch.object(integration, "TargetSelection", None),
+            patch.object(integration, "_extract_call", extract, create=True),
+        ):
+            assert integration._referenced_entity_ids(hass, call) is sel
+        extract.assert_called_once_with(hass, call)
+
+    def test_does_not_import_removed_service_helper(self):
+        import pathlib
+
+        import custom_components.oclean_ble as integration
+
+        source = pathlib.Path(integration.__file__).read_text()
+        assert "from homeassistant.helpers.target import" in source
+        assert "from homeassistant.helpers.service import" in source.split("except ImportError")[1]

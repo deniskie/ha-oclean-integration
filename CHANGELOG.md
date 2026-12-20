@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+
+- **v1.8.0 loads again on Home Assistant 2026.8 and later (#225).** Setup failed with `cannot import name 'async_extract_referenced_entity_ids' from 'homeassistant.helpers.service'`: HA removed that helper in 2026.8. The `get_sessions` action now resolves its target with `homeassistant.helpers.target` (HA 2025.8+) and falls back to the old helper on older versions.
+
 ## [v1.8.0] – 2026-12-20
 
 ### New
