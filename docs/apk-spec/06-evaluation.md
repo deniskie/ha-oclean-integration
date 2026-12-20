@@ -98,7 +98,22 @@ The day fragment passes `pressure12` instead of `powerArray` to `F`
 | 4 | initial value | no data for this zone |
 | 6-8 | `F` only (level + 5) | K1: zone flagged by `powerArray[k] == 3` |
 
-The labels are **[unconfirmed]**; the view that renders them was not traced.
+The detail view (`xg/c.java`) renders the levels in a WebView
+(`resources/assets/3dmode_loader.html`, colours from `mf/c.java:32`):
+
+- **4 zones** (`xg/c.java:279-292`): level 3 → colour 1 `#FFFFFF` (white),
+  every other level → colour 3 `#FF7878` (red), passed to `drawColor4`.
+  `colors[0..3]` = upper left, lower left, upper right, lower right
+  (`3dmode_loader.html:64-112`, labels 左上/左下/右上/右下). For the One the
+  entries come from record bytes 17-20 (`#` gestureArray entries 1-4,
+  `q.java:479-489`). Coverage % = level-3 zones × 25 (`xg/c.java:194-201`).
+  Confirmed on an OCLEANX1 (issue #221): 10/45/15/28 over 119 s → upper
+  jaw red, lower white, 50 %.
+- A session with score 100 is drawn all white, whatever the levels
+  (`xg/c.java:271-277`).
+- 8 and 12 zones: not traced here; `drawColor8` uses the same left/right
+  order (`colors[0..7]` = UL out, UL in, LL out, LL in, UR out, UR in,
+  LR out, LR in).
 
 ### 2.3 Profile table (`fc/a.java`) – fields that matter here
 

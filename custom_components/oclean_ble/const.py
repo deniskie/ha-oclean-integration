@@ -319,6 +319,17 @@ AREA_COVERAGE_Y3PD_THRESHOLD = 10
 # an isNewValidBrushTime profile, so the threshold applies to raw zone seconds.
 AREA_COVERAGE_YD0003_THRESHOLD = 8
 
+# Oclean One (OCLEANX1, issue #221): 4 quadrants instead of 8 zones (dentalCast 4,
+# a2/b.java:346-377 H). raw * validDuration / sum < 3 → 1, < 20 → 2, else 3; only
+# level 3 is drawn white, the rest red (xg/c.java:279-292). So a quadrant is covered
+# from 20 s on.
+AREA_COVERAGE_ONE_THRESHOLD = 20
+
+# One quadrant order in record bytes 17-20 (gestureArray entries 1-4): drawColor4
+# colours[0..3] = upper left, lower left, upper right, lower right
+# (resources/assets/3dmode_loader.html:64-112).
+ONE_QUADRANTS: tuple[str, ...] = ("upper_left", "lower_left", "upper_right", "lower_right")
+
 # Tooth area zone names in BrushAreaType enum order (value 1 → index 0 … value 8 → index 7)
 # Source: com/ocleanble/lib/device/BrushAreaType.java
 TOOTH_AREA_NAMES: tuple[str, ...] = (
