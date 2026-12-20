@@ -47,6 +47,7 @@ from .const import (
     DATA_LAST_BRUSH_PRESSURE_RATIO,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
+    DATA_LAST_BRUSH_ZONE_LEVELS,
     DATA_LAST_POLL,
     DATA_MODEL_ID,
     DATA_STORED_SESSIONS,
@@ -54,10 +55,19 @@ from .const import (
     DOMAIN,
     SCHEME_NAMES,
     TOOTH_AREA_NAMES,
+    ZONE_LEVEL_COVERED,
+    ZONE_LEVEL_NONE,
+    ZONE_LEVEL_SHORT,
 )
 from .coordinator import OcleanCoordinator
 from .entity import OcleanEntity
 from .protocol import format_hw_revision
+
+_ZONE_LEVEL_NAMES: dict[int, str] = {
+    ZONE_LEVEL_NONE: "not_brushed",
+    ZONE_LEVEL_SHORT: "too_short",
+    ZONE_LEVEL_COVERED: "covered",
+}
 
 
 def _get_areas(coordinator_data: dict | None) -> dict[str, int] | None:
@@ -341,7 +351,9 @@ class OcleanBrushAreasSensor(OcleanEntity, SensorEntity):
 
     State: number of zones (0-8) with non-zero pressure during the last session.
     Attributes: per-zone pressure dict (zone_name → raw pressure 0-255) from the
-      extended 0308 BLE record (bytes 20-27, BrushAreaType order).
+      extended 0308 BLE record (bytes 20-27, BrushAreaType order), plus
+      ``zone_levels`` (zone_name → covered / too_short / not_brushed), the same
+      classification the coverage images use (#214).
     Zone names: upper_left_out/in, lower_left_out/in,
                 upper_right_out/in, lower_right_out/in.
     """
@@ -368,8 +380,17 @@ class OcleanBrushAreasSensor(OcleanEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return per-zone pressure values as state attributes."""
-        return _get_areas(self.coordinator.data)
+        """Return per-zone values and their coverage level as state attributes."""
+        areas = _get_areas(self.coordinator.data)
+        if areas is None:
+            return None
+        levels = self.coordinator.data.get(DATA_LAST_BRUSH_ZONE_LEVELS)
+        if not isinstance(levels, dict):
+            return areas
+        return {
+            **areas,
+            "zone_levels": {zone: _ZONE_LEVEL_NAMES.get(level, "not_brushed") for zone, level in levels.items()},
+        }
 
     @property
     def available(self) -> bool:

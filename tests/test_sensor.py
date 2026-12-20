@@ -20,6 +20,7 @@ from custom_components.oclean_ble.const import (
     DATA_LAST_BRUSH_PRESSURE_RATIO,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
+    DATA_LAST_BRUSH_ZONE_LEVELS,
     SCHEME_NAMES,
     TOOTH_AREA_NAMES,
 )
@@ -205,6 +206,25 @@ class TestOcleanBrushAreasSensor:
     def test_extra_state_attributes_none_when_no_data(self):
         sensor = _make_areas_sensor(data=None)
         assert sensor.extra_state_attributes is None
+
+    def test_extra_state_attributes_include_zone_levels(self):
+        """#214: cards colour zones like the coverage images without the per-model thresholds."""
+        areas = {"upper_left_out": 120, "upper_left_in": 10, "lower_left_out": 0}
+        levels = {"upper_left_out": 2, "upper_left_in": 1, "lower_left_out": 0}
+        sensor = _make_areas_sensor(data={DATA_LAST_BRUSH_AREAS: areas, DATA_LAST_BRUSH_ZONE_LEVELS: levels})
+        assert sensor.extra_state_attributes == {
+            **areas,
+            "zone_levels": {
+                "upper_left_out": "covered",
+                "upper_left_in": "too_short",
+                "lower_left_out": "not_brushed",
+            },
+        }
+
+    def test_extra_state_attributes_without_zone_levels(self):
+        areas = {"upper_left_out": 120}
+        sensor = _make_areas_sensor(data={DATA_LAST_BRUSH_AREAS: areas, DATA_LAST_BRUSH_ZONE_LEVELS: None})
+        assert sensor.extra_state_attributes == areas
 
     def test_available_returns_false_when_session_exists_but_areas_none(self):
         sensor = _make_areas_sensor(data={DATA_LAST_BRUSH_TIME: 1_700_000_000, DATA_LAST_BRUSH_AREAS: None})
