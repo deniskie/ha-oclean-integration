@@ -161,7 +161,10 @@ def _stop_listener(listener: logging.handlers.QueueListener) -> None:
 
 
 def _local_datetime(value: object) -> datetime.datetime:
-    """Voluptuous validator: ISO string or datetime; a naive value is local time."""
+    """Voluptuous validator: ISO string or datetime.
+
+    A naive value stays naive; the coordinator reads it in HA's time zone.
+    """
     if isinstance(value, datetime.datetime):
         parsed = value
     else:
@@ -169,7 +172,7 @@ def _local_datetime(value: object) -> datetime.datetime:
             parsed = datetime.datetime.fromisoformat(str(value))
         except ValueError as err:
             raise vol.Invalid(f"invalid date/time: {value!r}") from err
-    return parsed if parsed.tzinfo else parsed.astimezone()
+    return parsed
 
 
 def _id_list(value: object) -> list[str]:

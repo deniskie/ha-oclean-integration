@@ -1372,9 +1372,18 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         start: datetime.datetime | None = None,
         end: datetime.datetime | None = None,
     ) -> list[dict[str, Any]]:
-        """Stored recent sessions that started within [start, end], oldest first."""
+        """Stored recent sessions that started within [start, end], oldest first.
+
+        A naive *start*/*end* is wall-clock time in Home Assistant's time zone.
+        """
         await self._ensure_store_loaded()
-        return session_history.to_response(self._session_history, start, end)
+        tz = session_history.ha_time_zone(self.hass)
+        return session_history.to_response(
+            self._session_history,
+            session_history.localize(start, tz),
+            session_history.localize(end, tz),
+            tz,
+        )
 
     def daily_brush_seconds(self, now: datetime.datetime | None = None) -> int:
         """Total brushing time of today's sessions (0 once the day has changed)."""

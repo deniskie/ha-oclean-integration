@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 import voluptuous as vol
@@ -94,6 +95,54 @@ class TestMerge:
     def test_no_new_sessions_returns_same_list(self):
         h = [{"ts": NOW - 10}]
         assert sh.merge_new_sessions(h, [], 0, now=NOW) is h
+
+
+class TestMergeFillsKnownSessions:
+    """A later, more complete report of a known session fills in its missing fields (review #224)."""
+
+    def test_full_record_after_inline_record(self):
+        ts = int(NOW) - 100
+        h = sh.merge_new_sessions([], [_s(ts)], threshold_ts=0, now=NOW)
+        assert h == [{"ts": ts, "duration": 120}]
+        # Next poll: _last_session_ts moved to ts, the full record arrives.
+        h = sh.merge_new_sessions(h, [_s(ts, **{DATA_LAST_BRUSH_SCORE: 88})], threshold_ts=ts, now=NOW)
+        assert h == [{"ts": ts, "duration": 120, "score": 88}]
+
+    def test_existing_fields_are_not_overwritten(self):
+        ts = int(NOW) - 100
+        h = [{"ts": ts, "duration": 120, "score": 88}]
+        out = sh.merge_new_sessions(h, [_s(ts, **{DATA_LAST_BRUSH_DURATION: 95, DATA_LAST_BRUSH_SCORE: 1})], ts, NOW)
+        assert out is h
+
+    def test_nothing_missing_returns_same_list(self):
+        ts = int(NOW) - 100
+        h = [{"ts": ts, "duration": 120}]
+        assert sh.merge_new_sessions(h, [_s(ts)], threshold_ts=ts, now=NOW) is h
+
+
+class TestTimeZone:
+    """start/end and started_at use HA's time zone, not the process's (review #224)."""
+
+    def test_ha_time_zone(self):
+        assert sh.ha_time_zone(SimpleNamespace(config=SimpleNamespace(time_zone="Europe/Berlin"))) == ZoneInfo(
+            "Europe/Berlin"
+        )
+        assert sh.ha_time_zone(SimpleNamespace(config=SimpleNamespace(time_zone="Not/AZone"))) is None
+        assert sh.ha_time_zone(MagicMock()) is None
+
+    def test_naive_bound_is_read_in_ha_zone(self):
+        berlin = ZoneInfo("Europe/Berlin")
+        # 2026-12-14 00:30 Berlin = 2026-12-13 23:30 UTC
+        ts = int(datetime(2026, 12, 14, 0, 30, tzinfo=berlin).timestamp())
+        start = sh.localize(datetime(2026, 12, 14), berlin)
+        end = sh.localize(datetime(2026, 12, 14, 23, 59, 59), berlin)
+        out = sh.to_response([{"ts": ts, "duration": 120}], start, end, berlin)
+        assert out == [{"started_at": "2026-12-14T00:30:00+01:00", "duration": 120}]
+
+    def test_aware_bound_is_kept(self):
+        aware = datetime(2026, 12, 14, tzinfo=UTC)
+        assert sh.localize(aware, ZoneInfo("Europe/Berlin")) is aware
+        assert sh.localize(None, None) is None
 
 
 class TestPrune:
@@ -332,8 +381,7 @@ def test_entry_id_and_filters_are_passed():
     handler = registered[SERVICE_GET_SESSIONS][0]
     _call(handler, {"entry_id": "e1", "start": "2026-12-14 00:00:00", "end": "2026-12-15T00:00:00+00:00"})
     start, end = coords["e1"].async_recent_sessions.await_args.args
-    assert start.tzinfo is not None  # naive input is local time
-    assert start.replace(tzinfo=None) == datetime(2026, 12, 14)
+    assert start == datetime(2026, 12, 14)  # naive stays naive; the coordinator applies HA's zone
     assert end.utcoffset() == timedelta(0)
 
 

@@ -10,6 +10,7 @@ import datetime
 import time
 from collections.abc import Iterable
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .const import (
     DATA_LAST_BRUSH_COVERAGE,
@@ -60,18 +61,30 @@ def merge_new_sessions(
     *threshold_ts* is the poll's ``count_threshold``, so a session counts here
     exactly when it counts as new brushing and is imported into statistics.
     A timestamp reported twice in one poll keeps its most complete record.
+
+    A session already in the list gets the fields it lacks from a later, more
+    complete report of the same timestamp, whatever the threshold: e.g. the
+    full ``*B#`` record after a 13-byte inline record, or a late score push.
     """
-    known = {e["ts"] for e in history}
+    by_ts_known = {e["ts"]: e for e in history}
     by_ts: dict[int, dict[str, Any]] = {}
+    filled: dict[int, dict[str, Any]] = {}
     for s in sessions:
         ts = int(s.get(DATA_LAST_BRUSH_TIME) or 0)
-        if ts <= threshold_ts or ts in known:
+        if ts in by_ts_known:
+            current = filled.get(ts, by_ts_known[ts])
+            extra = {k: v for k, v in _entry(s).items() if k not in current}
+            if extra:
+                filled[ts] = {**current, **extra}
+            continue
+        if ts <= threshold_ts:
             continue
         if len(s) >= len(by_ts.get(ts, {})):
             by_ts[ts] = s
-    if not by_ts:
+    if not by_ts and not filled:
         return history
-    return prune(history + [_entry(s) for s in by_ts.values()], now)
+    merged = [filled.get(e["ts"], e) for e in history]
+    return prune(merged + [_entry(s) for s in by_ts.values()], now)
 
 
 def load(stored: Any, plausible: Any) -> list[dict[str, Any]]:
@@ -96,12 +109,38 @@ def seed_from_last_session(last_session: dict[str, Any]) -> list[dict[str, Any]]
     return prune([_entry(last_session)])
 
 
+def ha_time_zone(hass: Any) -> datetime.tzinfo | None:
+    """Home Assistant's configured time zone; None (process local time) if unset or unknown.
+
+    Read from ``hass.config.time_zone`` instead of ``dt_util.get_default_time_zone``
+    (HA 2024.6+), because hacs.json still allows HA 2023.4.
+    """
+    name = getattr(getattr(hass, "config", None), "time_zone", None)
+    if not isinstance(name, str) or not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+
+
+def localize(value: datetime.datetime | None, tz: datetime.tzinfo | None) -> datetime.datetime | None:
+    """A naive *value* read as wall-clock time in *tz* (process local time when None)."""
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=tz) if tz is not None else value.astimezone()
+
+
 def to_response(
     history: list[dict[str, Any]],
     start: datetime.datetime | None = None,
     end: datetime.datetime | None = None,
+    tz: datetime.tzinfo | None = None,
 ) -> list[dict[str, Any]]:
-    """The sessions that started within [start, end], oldest first, with ``started_at`` in local time."""
+    """The sessions that started within [start, end], oldest first.
+
+    ``started_at`` is in *tz* (HA's time zone), or process local time when None.
+    """
     lo = start.timestamp() if start else None
     hi = end.timestamp() if end else None
     out = []
@@ -109,7 +148,7 @@ def to_response(
         ts = e["ts"]
         if (lo is not None and ts < lo) or (hi is not None and ts > hi):
             continue
-        item: dict[str, Any] = {"started_at": datetime.datetime.fromtimestamp(ts).astimezone().isoformat()}
+        item: dict[str, Any] = {"started_at": datetime.datetime.fromtimestamp(ts, tz).astimezone(tz).isoformat()}
         item.update({name: e[name] for name in _FIELDS.values() if name in e})
         if "duration_scheduled" in item:
             # Same value under the name philips_sonicare_ble and quip_ble use,
