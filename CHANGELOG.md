@@ -6,6 +6,13 @@
 
 - **Zone levels as attribute (#214):** the *Cleaned Zones* sensor has a `zone_levels` attribute (`covered` / `too_short` / `not_brushed` per zone), the same classification the coverage images use. Dashboard cards can colour zones without repeating the per-model thresholds.
 
+## [v1.9.0] – 2026-12-20
+
+### New
+
+- **Oclean One (OCLEANX1): coverage images and coverage sensor (#221).** The One stores four quadrant values instead of eight zones. They are rated like in the app: each value is scaled to the brushing time (value × brushing time / sum), and a quadrant counts as brushed from 20 s on. Order from the app's tooth view: upper left, lower left, upper right, lower right. Each quadrant colours both the inner and the outer side of its teeth; coverage = brushed quadrants × 25 %. The *Cleaned Zones* sensor stays unavailable on the One, because the brush stores shares per quadrant, not seconds per zone.
+- **`zone_levels` attribute on *Cleaned Zones* (#214):** `covered` / `too_short` / `not_brushed` per zone, the same classification and per-model thresholds as the coverage images, so cards like toothbrush-card can colour zones without repeating the thresholds.
+
 ## [v1.8.1] – 2026-12-20
 
 ### Fixes
