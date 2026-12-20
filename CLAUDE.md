@@ -88,6 +88,8 @@ Sessions are imported with `recorder.statistics.async_add_external_statistics` a
 
 Tests run **without Home Assistant**. `tests/conftest.py` stubs all `homeassistant.*` and `bleak*` modules before import. BleakClient is mocked with `AsyncMock`; tests construct `OcleanCoordinator` with a `MagicMock` hass. A fake brush models device behaviour for coordinator scenarios.
 
+Because of the stubs, the tests cannot notice when Home Assistant removes an API (#225). The `HA compatibility` workflow (`.github/workflows/ha-compat.yaml`, also nightly) installs the latest HA and runs `scripts/ha_compat_check.py check`: every `homeassistant` import outside an `except ImportError` fallback must resolve, the package must import, and no deprecation report may name the integration. Fallbacks for older cores go inside `except ImportError`, otherwise the check treats them as current API.
+
 ### BLE compatibility note
 
 `coordinator.py` patches `aioesphomeapi._join_split_uuid` at load time for malformed GATT descriptors (zero-element UUID lists). No-op without an ESPHome BLE proxy.

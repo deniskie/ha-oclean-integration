@@ -1,0 +1,39 @@
+name: HA compatibility
+
+# The test suite stubs every homeassistant.* module, so it cannot notice when
+# Home Assistant removes an API (#225). This job installs the latest Home
+# Assistant release and checks the integration's imports against it. The
+# nightly run catches a new HA release before users do.
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  latest-ha:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          # Must satisfy the latest HA release's requires-python. If HA raises
+          # it, the pinned install below fails instead of silently picking an
+          # older HA; bump this version then.
+          python-version: "3.14"
+      - name: Install latest Home Assistant
+        run: |
+          latest=$(curl -fsS https://pypi.org/pypi/homeassistant/json | jq -r .info.version)
+          echo "Latest Home Assistant: $latest"
+          pip install "homeassistant==$latest"
+      - name: Install requirements of the HA components we use
+        run: |
+          python scripts/ha_compat_check.py requirements | tee "$RUNNER_TEMP/ha-reqs.txt"
+          constraints="$(python -c 'import homeassistant, os; print(os.path.dirname(homeassistant.__file__))')/package_constraints.txt"
+          pip install -r "$RUNNER_TEMP/ha-reqs.txt" -c "$constraints"
+      - name: Check imports against Home Assistant
+        run: python scripts/ha_compat_check.py check
