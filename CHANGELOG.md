@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [v1.8.0] – 2026-12-20
 
 ### New
 
@@ -14,6 +14,8 @@
 - **Oclean SE: the brush clock is no longer reset on every poll.** TYPE1's `0201` + datetime set the SE clock back to its factory default (2016-05-27), so sessions got that date. The SE now gets a Unix-timestamp calibration (`020E`, then `0201` + timestamp); the clock read back from the 0302 reply (bytes 0-3) decides which one is kept. Sessions still dated before 2020 are skipped.
 - **Sessions are no longer silently skipped when the Bluetooth GATT cache is incomplete (#216).** BlueZ sometimes keeps a service table without the session characteristics (fbb89/fbb90). The query for sessions then could not be sent, yet the poll reported success with 0 sessions until Home Assistant was restarted. The integration now clears the cached table and reconnects once; if the characteristics are still missing, the poll fails with a warning instead.
 - **Oclean SE: no brush-scheme select.** It offered the Oclean X programmes (pNum 72-89); the SE uses its own family (21-50) and did not acknowledge the packets.
+- **Coverage is rated against the time actually brushed (#219).** Zone times are now normalised by the session's valid brushing time, as in the app, instead of the programme length, so aborted sessions are no longer rated too generously. The Oclean X Pro Digital (OCLEANY3PB) uses the app's zone threshold of 8 s instead of 9 s.
+- **Replies and acknowledgements are awaited like in the app (#220).** Each query waits for its complete reply (all packets of a multi-packet 0302 frame) before the next one is sent, and the brush-head reset (`020F`) and session delete (`0202`) now wait up to 15 s for the brush's OK instead of 3 s.
 
 ## [v1.7.0] – 2026-12-18
 
