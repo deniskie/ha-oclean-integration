@@ -15,15 +15,24 @@ from __future__ import annotations
 import asyncio
 
 from custom_components.oclean_ble.const import (
+    DATA_LAST_BRUSH_AREAS,
+    DATA_LAST_BRUSH_COVERAGE,
     DATA_LAST_BRUSH_DURATION,
     DATA_LAST_BRUSH_DURATION_SCHEDULED,
     DATA_LAST_BRUSH_PNUM,
     DATA_LAST_BRUSH_PRESSURE_RATIO,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
+    DATA_LAST_BRUSH_ZONE_LEVELS,
     DATA_MODEL_ID,
     DATA_SE_CLOCK,
+    DIAGRAM_STYLE_RING,
+    TOOTH_AREA_NAMES,
+    ZONE_LEVEL_COVERED,
+    ZONE_LEVEL_NONE,
+    ZONE_LEVEL_SHORT,
 )
+from custom_components.oclean_ble.diagram import render_coverage_svg
 from custom_components.oclean_ble.parser import (
     SE_RECORD_SIZE,
     a1_local_score,
@@ -102,6 +111,74 @@ def test_score_includes_gesture_code():
     assert parse_se_record(record)[DATA_LAST_BRUSH_SCORE] == min(expected - 4, 100)
 
 
+# Session of 2026-12-20 20:38 (v1.8.0 log): upper left skipped on purpose. The app
+# showed the whole upper jaw red, the lower jaw white, coverage 50 %, 1m59s.
+_UNEVEN = bytes.fromhex("6b282ecd20009600771b13370000ff0f640a2d0f1cffffffffffffffffffff4fc00600f4f500ffff")
+
+
+def _quadrants(levels: dict[str, int]) -> dict[str, int]:
+    """Collapse the 8 zone levels to quadrants; both faces must agree."""
+    out: dict[str, int] = {}
+    for zone in TOOTH_AREA_NAMES:
+        quadrant = zone.rsplit("_", 1)[0]
+        assert out.setdefault(quadrant, levels[zone]) == levels[zone]
+    return out
+
+
+def test_quadrant_levels_match_app_screenshot():
+    """Bytes 17-20 = UL, LL, UR, LR; value * validDuration / sum >= 20 s is covered (a2/b.java H)."""
+    result = parse_one_record(_UNEVEN)
+    assert list(_UNEVEN[17:21]) == [10, 45, 15, 28]
+    assert result[DATA_LAST_BRUSH_DURATION] == 119
+    assert _quadrants(result[DATA_LAST_BRUSH_ZONE_LEVELS]) == {
+        "upper_left": ZONE_LEVEL_SHORT,  # 10 * 119 / 98 = 12.1 s
+        "lower_left": ZONE_LEVEL_COVERED,  # 54.6 s
+        "upper_right": ZONE_LEVEL_SHORT,  # 18.2 s
+        "lower_right": ZONE_LEVEL_COVERED,  # 34.0 s
+    }
+    assert result[DATA_LAST_BRUSH_COVERAGE] == 50
+    # The quadrant values are no 8-zone times: no per-zone areas.
+    assert DATA_LAST_BRUSH_AREAS not in result
+
+
+def test_even_session_covers_all_quadrants():
+    """First log: 20/36/25/16 over 150 s, every quadrant >= 20 s, app showed all teeth white."""
+    result = parse_one_record(_records()[0])
+    assert set(_quadrants(result[DATA_LAST_BRUSH_ZONE_LEVELS]).values()) == {ZONE_LEVEL_COVERED}
+    assert result[DATA_LAST_BRUSH_COVERAGE] == 100
+
+
+def test_quadrant_boundaries():
+    record = bytearray(_UNEVEN)
+    # 0 → not brushed; 20 s exactly → covered (a2/b.java: "< 20.0f" is level 2).
+    record[17:21] = bytes([0, 40, 20, 59])  # sum 119, duration 119 → seconds = raw
+    levels = _quadrants(parse_one_record(bytes(record))[DATA_LAST_BRUSH_ZONE_LEVELS])
+    assert levels == {
+        "upper_left": ZONE_LEVEL_NONE,
+        "lower_left": ZONE_LEVEL_COVERED,
+        "upper_right": ZONE_LEVEL_COVERED,
+        "lower_right": ZONE_LEVEL_COVERED,
+    }
+    record[17:21] = bytes([1, 40, 19, 59])
+    levels = _quadrants(parse_one_record(bytes(record))[DATA_LAST_BRUSH_ZONE_LEVELS])
+    assert levels["upper_left"] == ZONE_LEVEL_SHORT
+    assert levels["upper_right"] == ZONE_LEVEL_SHORT
+
+
+def test_no_quadrants_without_data():
+    record = bytearray(_UNEVEN)
+    record[17:21] = bytes(4)
+    assert DATA_LAST_BRUSH_ZONE_LEVELS not in parse_one_record(bytes(record))
+    record[17:21] = b"\xff" * 4
+    result = parse_one_record(bytes(record))
+    assert DATA_LAST_BRUSH_ZONE_LEVELS not in result
+    assert DATA_LAST_BRUSH_COVERAGE not in result
+
+
+def test_se_reports_no_quadrants():
+    assert DATA_LAST_BRUSH_ZONE_LEVELS not in parse_se_record(_UNEVEN)
+
+
 def test_short_record_is_rejected():
     assert parse_one_record(_records()[0][:30]) == {}
 
@@ -160,6 +237,18 @@ def test_coordinator_imports_both_sessions():
     assert sorted(s[DATA_LAST_BRUSH_TIME] for s in sessions) == [_SESSION_1_TS, _SESSION_2_TS]
     assert collected[DATA_LAST_BRUSH_TIME] == _SESSION_2_TS
     assert DATA_LAST_BRUSH_SCORE in collected
+    assert collected[DATA_LAST_BRUSH_COVERAGE] == 100
+    assert DATA_LAST_BRUSH_ZONE_LEVELS in collected
+
+
+def test_diagrams_render_quadrants():
+    levels = parse_one_record(_UNEVEN)[DATA_LAST_BRUSH_ZONE_LEVELS]
+    ring = render_coverage_svg(DIAGRAM_STYLE_RING, levels, None, 119)
+    assert 'data-zone="upper_left_out"' in ring
+    assert 'data-zone="lower_left_out" d=' in ring
+    assert 'class="s1"' in ring
+    assert 'class="s2"' in ring
+    assert render_coverage_svg("arch", levels).count("<") > 10
 
 
 def test_coordinator_reads_no_se_clock():

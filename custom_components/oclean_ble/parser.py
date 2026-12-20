@@ -14,6 +14,7 @@ from typing import Any
 from .const import (
     A1_PRESET_PLANS,
     AREA_COVERAGE_NORM_THRESHOLD,
+    AREA_COVERAGE_ONE_THRESHOLD,
     BATTERY_VOLTAGE_MAX_MV,
     BATTERY_VOLTAGE_MIN_MV,
     COVERAGE_PRESSURE_THRESHOLD,
@@ -43,6 +44,7 @@ from .const import (
     DATA_OVER_PRESSURE,
     DATA_RAISE_WAKE,
     DATA_WAKE_UP_MODE,
+    ONE_QUADRANTS,
     RESP_BRUSH_AREAS_T1,
     RESP_BRUSH_AREAS_Y3P,
     RESP_DEVICE_INFO,
@@ -1037,11 +1039,49 @@ def parse_one_record(record: bytes, **_kwargs: Any) -> dict[str, Any]:
     Differences to the SE seen in that log: the brush clock is right (TYPE1's
     ``0201`` + datetime works, no SE calibration), and byte 16 (gestureCode,
     ``q.java:438``) varies (92, 100), so it enters the local score as on the
-    Air 1. Bytes 17-20 carry four values summing to ~100, the rest of the
-    gestureArray is ``0xFF``; their meaning is unconfirmed and they are not
-    mapped to zones.
+    Air 1. Bytes 17-20 are the four quadrants (gestureArray entries 1-4), the
+    rest of the gestureArray is ``0xFF``; see :func:`_one_quadrant_levels`.
     """
-    return _parse_unix_record(record, "One", use_gesture_code=True)
+    result = _parse_unix_record(record, "One", use_gesture_code=True)
+    if result and len(record) >= SE_RECORD_SIZE:
+        _one_quadrant_levels(result, record[17:21], result.get(DATA_LAST_BRUSH_DURATION))
+    return result
+
+
+def _one_quadrant_levels(result: dict[str, Any], raw: bytes, duration_s: int | None) -> None:
+    """Rate the One's 4 quadrants like the app and map them onto the 8 zones.
+
+    The app (dentalCast 4, ``a2/b.java:346-377``) scales each value to seconds,
+    ``raw * timeLong / sum`` with timeLong = validDuration, and draws a quadrant
+    white only from 20 s on (``xg/c.java:279-292``); its coverage % counts those
+    quadrants (``xg/c.java:194-201``). Both faces of a quadrant get its level, so
+    the 8-zone diagram and the coverage sensor show the app's view. No per-zone
+    areas are reported: the values are quadrant shares, not 8-zone times.
+    Issue #221: a session with 10/45/15/28 over 119 s gave UL+UR red, 50 %.
+    """
+    if 0xFF in raw or not duration_s or duration_s <= 0:
+        return
+    total = sum(raw)
+    if total <= 0:
+        return
+    levels: dict[str, int] = {}
+    covered = 0
+    for quadrant, value in zip(ONE_QUADRANTS, raw, strict=True):
+        if value * duration_s >= AREA_COVERAGE_ONE_THRESHOLD * total:
+            level = ZONE_LEVEL_COVERED
+            covered += 1
+        else:
+            level = ZONE_LEVEL_SHORT if value > 0 else ZONE_LEVEL_NONE
+        levels[f"{quadrant}_out"] = level
+        levels[f"{quadrant}_in"] = level
+    result[DATA_LAST_BRUSH_ZONE_LEVELS] = {zone: levels[zone] for zone in TOOTH_AREA_NAMES}
+    result[DATA_LAST_BRUSH_COVERAGE] = covered * 100 // len(ONE_QUADRANTS)
+    _LOGGER.debug(
+        "Oclean One quadrants (UL, LL, UR, LR): raw=%s duration=%d s covered=%d/4",
+        list(raw),
+        duration_s,
+        covered,
+    )
 
 
 def _parse_unix_record(record: bytes, label: str, *, use_gesture_code: bool) -> dict[str, Any]:
