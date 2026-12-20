@@ -80,6 +80,7 @@ BLE Device
 One HA store per MAC (`oclean_ble.<mac_slug>`):
 - `last_session_ts` – newest imported session; prevents re-import across restarts.
 - `brush_head_sw_count` – software brush-head counter, incremented per new session when 0302 has no hardware counter; synced to the hardware value when available. Reset by `async_reset_brush_head()`.
+- `sessions` – recent sessions for `get_sessions` (`session_history.py`): last 30 days, at most 100, appended in `_poll_device` with the same `count_threshold`; a store without the key is seeded from `last_session`.
 
 Sessions are imported with `recorder.statistics.async_add_external_statistics` at their real timestamps.
 

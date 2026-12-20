@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 import logging
 import logging.handlers
@@ -15,7 +16,10 @@ from homeassistant.const import Platform
 from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.service import async_extract_referenced_entity_ids
 
 from .const import (
     CONF_CLEAR_AFTER_IMPORT,
@@ -31,6 +35,7 @@ from .const import (
     DEFAULT_POST_BRUSH_COOLDOWN,
     DOMAIN,
     SERVICE_DELETE_CUSTOM_PROGRAM,
+    SERVICE_GET_SESSIONS,
     SERVICE_POLL,
     SERVICE_SAVE_CUSTOM_PROGRAM,
     SERVICE_SET_CUSTOM_SCHEME,
@@ -153,6 +158,91 @@ def _stop_listener(listener: logging.handlers.QueueListener) -> None:
     listener.stop()
     for handler in listener.handlers:
         handler.close()
+
+
+def _local_datetime(value: object) -> datetime.datetime:
+    """Voluptuous validator: ISO string or datetime.
+
+    A naive value stays naive; the coordinator reads it in HA's time zone.
+    """
+    if isinstance(value, datetime.datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.datetime.fromisoformat(str(value))
+        except ValueError as err:
+            raise vol.Invalid(f"invalid date/time: {value!r}") from err
+    return parsed
+
+
+def _id_list(value: object) -> list[str]:
+    """A single id or a list of ids, as service targets deliver them."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return value
+    raise vol.Invalid("expected an id or a list of ids")
+
+
+GET_SESSIONS_SCHEMA = vol.Schema(
+    {
+        vol.Optional("entry_id"): _id_list,
+        vol.Optional("start"): _local_datetime,
+        vol.Optional("end"): _local_datetime,
+    },
+    # Target keys (device_id, entity_id, area_id, floor_id, label_id) are
+    # resolved by Home Assistant's target helper in _coordinator_for_call.
+    extra=vol.ALLOW_EXTRA,
+)
+
+
+def _coordinator_for_call(hass: HomeAssistant, call: ServiceCall) -> OcleanCoordinator:
+    """The one Oclean coordinator a call targets.
+
+    Any target kind works: device, entity (e.g. a sensor of the brush), area,
+    floor or label, plus ``entry_id``. Entities and devices of other
+    integrations in the target are ignored, so an area holding one brush and
+    a lamp still resolves to that brush.
+    """
+    domain_data = hass.data.get(DOMAIN, {})
+    candidates = set(call.data.get("entry_id", []))
+    selected = async_extract_referenced_entity_ids(hass, call)
+    ent_reg = er.async_get(hass)
+    for entity_id in selected.referenced | selected.indirectly_referenced:
+        entity = ent_reg.async_get(entity_id)
+        if entity is not None and entity.config_entry_id:
+            candidates.add(entity.config_entry_id)
+    dev_reg = dr.async_get(hass)
+    for device_id in selected.referenced_devices:
+        device = dev_reg.async_get(device_id)
+        if device is not None:
+            candidates.update(device.config_entries)
+    entry_ids = {e for e in candidates if isinstance(domain_data.get(e), OcleanCoordinator)}
+    if not entry_ids:
+        raise ServiceValidationError("No Oclean toothbrush in the target")
+    if len(entry_ids) > 1:
+        raise ServiceValidationError("Target exactly one Oclean toothbrush, the target holds several")
+    return domain_data[entry_ids.pop()]
+
+
+def _register_get_sessions(hass: HomeAssistant) -> None:
+    """Register oclean_ble.get_sessions once per domain."""
+    if hass.services.has_service(DOMAIN, SERVICE_GET_SESSIONS):
+        return
+
+    async def _handle_get_sessions(call: ServiceCall) -> dict[str, object]:
+        """Return the recent sessions the integration has read from one brush."""
+        coordinator = _coordinator_for_call(hass, call)
+        sessions = await coordinator.async_recent_sessions(call.data.get("start"), call.data.get("end"))
+        return {"status": "ok", "sessions": sessions}
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_GET_SESSIONS,
+        _handle_get_sessions,
+        schema=GET_SESSIONS_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
 
 
 def _daily_poll_time_option(entry: ConfigEntry) -> str:
@@ -349,6 +439,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             ),
         )
 
+    _register_get_sessions(hass)
+
     # Initial poll: best-effort and NON-BLOCKING.  Awaiting async_refresh() here
     # would stall HA startup by up to BLE_POLL_TOTAL_TIMEOUT + several connect
     # attempts while the BLE stack waits for a possibly-sleeping toothbrush,
@@ -379,6 +471,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.services.async_remove(DOMAIN, SERVICE_SET_CUSTOM_SCHEME)
             hass.services.async_remove(DOMAIN, SERVICE_SAVE_CUSTOM_PROGRAM)
             hass.services.async_remove(DOMAIN, SERVICE_DELETE_CUSTOM_PROGRAM)
+            hass.services.async_remove(DOMAIN, SERVICE_GET_SESSIONS)
             hass.data.get(DOMAIN, {}).pop("_programs", None)
     return unload_ok
 

@@ -24,6 +24,7 @@ from custom_components.oclean_ble.const import (
     CONF_MAC_ADDRESS,
     DOMAIN,
     SERVICE_DELETE_CUSTOM_PROGRAM,
+    SERVICE_GET_SESSIONS,
     SERVICE_POLL,
     SERVICE_SAVE_CUSTOM_PROGRAM,
     SERVICE_SET_CUSTOM_SCHEME,
@@ -370,6 +371,7 @@ class TestAsyncSetupEntry:
             (DOMAIN, SERVICE_SET_CUSTOM_SCHEME),
             (DOMAIN, SERVICE_SAVE_CUSTOM_PROGRAM),
             (DOMAIN, SERVICE_DELETE_CUSTOM_PROGRAM),
+            (DOMAIN, SERVICE_GET_SESSIONS),
         ]
 
     @patch("custom_components.oclean_ble._attach_file_handler", new_callable=AsyncMock)
@@ -453,6 +455,7 @@ class TestAsyncUnloadEntry:
             (DOMAIN, SERVICE_SET_CUSTOM_SCHEME),
             (DOMAIN, SERVICE_SAVE_CUSTOM_PROGRAM),
             (DOMAIN, SERVICE_DELETE_CUSTOM_PROGRAM),
+            (DOMAIN, SERVICE_GET_SESSIONS),
         ]
 
     @patch("custom_components.oclean_ble._detach_file_handler", new_callable=AsyncMock)

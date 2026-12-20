@@ -27,6 +27,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from . import session_history
 from .ble_utils import is_genuine_cancellation
 from .const import (
     AREA_COVERAGE_NORM_THRESHOLD,
@@ -643,6 +644,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # install): the first poll only sets it, so stored history is not replayed.
         self._last_event_ts: int | None = None
         self._store_loaded: bool = False
+        # get_sessions can arrive before the first poll has loaded the store.
+        self._store_load_lock = asyncio.Lock()
+        # Recent sessions for the get_sessions action (session_history.py), oldest first.
+        self._session_history: list[dict[str, Any]] = []
 
         # User-controlled device settings (write-only; state persisted locally).
         self._area_remind: bool | None = None
@@ -709,8 +714,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
     async def _async_update_data(self) -> OcleanDeviceData:
         """Fetch the latest data from the device."""
         # Load persisted session timestamp on first poll
-        if not self._store_loaded:
-            await self._load_store()
+        await self._ensure_store_loaded()
 
         # Smart polling: skip BLE connection when outside a configured time window
         # or while the post-brush cooldown is active.
@@ -1344,11 +1348,42 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 self._last_event_ts = self._last_session_ts
             if last_session:
                 self._last_raw.update(last_session)
+            if "sessions" in stored:
+                self._session_history = session_history.load(stored["sessions"], _is_plausible_session_ts)
+            else:
+                # Store from a version without the list: start it with the last session.
+                self._session_history = session_history.seed_from_last_session(last_session)
             self._log.debug(
                 "loaded store: last_session_ts=%d",
                 self._last_session_ts,
             )
         self._store_loaded = True
+
+    async def _ensure_store_loaded(self) -> None:
+        """Load the store once, also when an action asks before the first poll."""
+        if self._store_loaded:
+            return
+        async with self._store_load_lock:
+            if not self._store_loaded:
+                await self._load_store()
+
+    async def async_recent_sessions(
+        self,
+        start: datetime.datetime | None = None,
+        end: datetime.datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Stored recent sessions that started within [start, end], oldest first.
+
+        A naive *start*/*end* is wall-clock time in Home Assistant's time zone.
+        """
+        await self._ensure_store_loaded()
+        tz = session_history.ha_time_zone(self.hass)
+        return session_history.to_response(
+            self._session_history,
+            session_history.localize(start, tz),
+            session_history.localize(end, tz),
+            tz,
+        )
 
     def daily_brush_seconds(self, now: datetime.datetime | None = None) -> int:
         """Total brushing time of today's sessions (0 once the day has changed)."""
@@ -1399,6 +1434,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 "se_clock_ok": self._se_clock_ok,
                 "last_event_ts": self._last_event_ts,
                 "last_session": last_session,
+                "sessions": self._session_history,
             }
         )
 
@@ -1449,6 +1485,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         new_session_count = sum(1 for s in all_sessions if s.get(DATA_LAST_BRUSH_TIME, 0) > count_threshold)
         self._add_daily_brush_time(all_sessions, count_threshold)
         self._fire_session_events(all_sessions, count_threshold)
+        self._session_history = session_history.merge_new_sessions(self._session_history, all_sessions, count_threshold)
 
         # Import new sessions into HA long-term statistics
         if all_sessions:
