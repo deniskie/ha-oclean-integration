@@ -102,6 +102,8 @@ get_sessions:
   target:
     device:
       integration: oclean_ble
+    entity:
+      integration: oclean_ble
   fields:
     entry_id:
       name: Config Entry ID

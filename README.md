@@ -259,12 +259,13 @@ sessions:
   - started_at: "2026-12-19T07:15:00+01:00"
     duration: 128
     duration_scheduled: 150
+    routine_length: 150
     score: 92
     coverage: 100
     pnum: 72
 ```
 
-`started_at` is the start of the session. `duration` is the time actually brushed in seconds, `duration_scheduled` the programme length. A field the brush did not report is left out. Instead of a device you can pass `entry_id`.
+`started_at` is the start of the session. `duration` is the time actually brushed in seconds, `duration_scheduled` the programme length; `routine_length` repeats it under the name `philips_sonicare_ble` and `quip_ble` use, which [toothbrush-card](https://github.com/mtheli/toothbrush-card) reads. A field the brush did not report is left out. The target can be the brush's device, one of its entities, or an area, floor or label holding exactly one Oclean brush; other devices there are ignored. Instead of a target you can pass `entry_id`.
 
 ---
 

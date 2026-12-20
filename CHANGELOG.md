@@ -4,7 +4,7 @@
 
 ### New
 
-- **Action `oclean_ble.get_sessions` (#214):** returns the recent sessions read from one brush (start, duration, programme length, score, coverage, programme number), optionally filtered by `start`/`end`. The integration now keeps the last 30 days, up to 100 sessions, in its store, so two sessions in the same hour stay apart and keep their exact time, unlike in the long-term statistics. The list starts with the last stored session and fills from the first poll on this version.
+- **Action `oclean_ble.get_sessions` (#214):** returns the recent sessions read from one brush (start, duration, programme length, score, coverage, programme number), optionally filtered by `start`/`end`. The target can be the device, one of its entities, or an area/floor/label with one Oclean brush; `routine_length` mirrors `duration_scheduled` for toothbrush-card. The integration now keeps the last 30 days, up to 100 sessions, in its store, so two sessions in the same hour stay apart and keep their exact time, unlike in the long-term statistics. The list starts with the last stored session and fills from the first poll on this version.
 - **Poll once a day** option: one scheduled poll at a chosen time instead of the interval, retried every 15 min (up to 8 times) while the brush is out of range. Fewer connections save the brush battery; *Update Now* still polls at once.
 
 ### Fixes

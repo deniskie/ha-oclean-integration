@@ -17,7 +17,9 @@ from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.service import async_extract_referenced_entity_ids
 
 from .const import (
     CONF_CLEAR_AFTER_IMPORT,
@@ -181,37 +183,43 @@ def _id_list(value: object) -> list[str]:
 
 GET_SESSIONS_SCHEMA = vol.Schema(
     {
-        vol.Optional("device_id"): _id_list,
         vol.Optional("entry_id"): _id_list,
         vol.Optional("start"): _local_datetime,
         vol.Optional("end"): _local_datetime,
     },
-    extra=vol.ALLOW_EXTRA,  # other target keys (entity_id, area_id …) are ignored
+    # Target keys (device_id, entity_id, area_id, floor_id, label_id) are
+    # resolved by Home Assistant's target helper in _coordinator_for_call.
+    extra=vol.ALLOW_EXTRA,
 )
 
 
 def _coordinator_for_call(hass: HomeAssistant, call: ServiceCall) -> OcleanCoordinator:
-    """The one Oclean coordinator a call targets by device or config entry."""
+    """The one Oclean coordinator a call targets.
+
+    Any target kind works: device, entity (e.g. a sensor of the brush), area,
+    floor or label, plus ``entry_id``. Entities and devices of other
+    integrations in the target are ignored, so an area holding one brush and
+    a lamp still resolves to that brush.
+    """
     domain_data = hass.data.get(DOMAIN, {})
-    entry_ids = set(call.data.get("entry_id", []))
-    device_ids = call.data.get("device_id", [])
-    if device_ids:
-        registry = dr.async_get(hass)
-        for device_id in device_ids:
-            device = registry.async_get(device_id)
-            if device is None:
-                raise ServiceValidationError(f"Unknown device {device_id!r}")
-            ours = [e for e in device.config_entries if isinstance(domain_data.get(e), OcleanCoordinator)]
-            if not ours:
-                raise ServiceValidationError(f"Device {device_id!r} is not an Oclean toothbrush")
-            entry_ids.update(ours)
-    if len(entry_ids) != 1:
-        raise ServiceValidationError("Target exactly one Oclean toothbrush (device or config entry)")
-    entry_id = entry_ids.pop()
-    coordinator = domain_data.get(entry_id)
-    if not isinstance(coordinator, OcleanCoordinator):
-        raise ServiceValidationError(f"No Oclean device for entry_id {entry_id!r}")
-    return coordinator
+    candidates = set(call.data.get("entry_id", []))
+    selected = async_extract_referenced_entity_ids(hass, call)
+    ent_reg = er.async_get(hass)
+    for entity_id in selected.referenced | selected.indirectly_referenced:
+        entity = ent_reg.async_get(entity_id)
+        if entity is not None and entity.config_entry_id:
+            candidates.add(entity.config_entry_id)
+    dev_reg = dr.async_get(hass)
+    for device_id in selected.referenced_devices:
+        device = dev_reg.async_get(device_id)
+        if device is not None:
+            candidates.update(device.config_entries)
+    entry_ids = {e for e in candidates if isinstance(domain_data.get(e), OcleanCoordinator)}
+    if not entry_ids:
+        raise ServiceValidationError("No Oclean toothbrush in the target")
+    if len(entry_ids) > 1:
+        raise ServiceValidationError("Target exactly one Oclean toothbrush, the target holds several")
+    return domain_data[entry_ids.pop()]
 
 
 def _register_get_sessions(hass: HomeAssistant) -> None:

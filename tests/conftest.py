@@ -278,6 +278,11 @@ def _install_ha_stubs() -> None:
     ent_reg.async_get = lambda hass: MagicMock()
     sys.modules["homeassistant.helpers"].entity_registry = ent_reg
 
+    # ---- homeassistant.helpers.service ----
+    svc = _stub("homeassistant.helpers.service")
+    svc.async_extract_referenced_entity_ids = MagicMock()
+    sys.modules["homeassistant.helpers"].service = svc
+
     # ---- homeassistant.helpers.entity ----
     he = _stub("homeassistant.helpers.entity")
     from enum import StrEnum as _StrEnum

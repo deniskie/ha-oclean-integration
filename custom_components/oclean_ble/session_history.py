@@ -111,5 +111,9 @@ def to_response(
             continue
         item: dict[str, Any] = {"started_at": datetime.datetime.fromtimestamp(ts).astimezone().isoformat()}
         item.update({name: e[name] for name in _FIELDS.values() if name in e})
+        if "duration_scheduled" in item:
+            # Same value under the name philips_sonicare_ble and quip_ble use,
+            # which toothbrush-card reads as the session's target length.
+            item["routine_length"] = item["duration_scheduled"]
         out.append(item)
     return out

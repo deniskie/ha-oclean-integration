@@ -146,6 +146,12 @@ class TestResponse:
         assert len(sh.to_response(h, start=start)) == 2
         assert len(sh.to_response(h, end=end)) == 2
 
+    def test_routine_length_mirrors_duration_scheduled(self):
+        """toothbrush-card reads the target length as routine_length (philips_sonicare_ble/quip_ble name)."""
+        out = sh.to_response([{"ts": NOW, "duration": 128, "duration_scheduled": 150}, {"ts": NOW + 1}])
+        assert out[0]["routine_length"] == 150
+        assert "routine_length" not in out[1]
+
 
 # ---------------------------------------------------------------------------
 # Coordinator against the fake brush
@@ -248,10 +254,20 @@ def _setup_with_coordinators(*entry_ids):
     return hass, registered, coords
 
 
-def _call(handler, data, devices=None):
-    registry = MagicMock()
-    registry.async_get = (devices or {}).get
-    with patch("custom_components.oclean_ble.dr.async_get", return_value=registry, create=True):
+def _call(handler, data, devices=None, entities=None, selected=None):
+    """Run the handler; *selected* is what HA's target helper resolves the call to."""
+    dev_reg = MagicMock()
+    dev_reg.async_get = (devices or {}).get
+    ent_reg = MagicMock()
+    ent_reg.async_get = (entities or {}).get
+    sel = SimpleNamespace(referenced=set(), indirectly_referenced=set(), referenced_devices=set())
+    for key, value in (selected or {}).items():
+        setattr(sel, key, set(value))
+    with (
+        patch("custom_components.oclean_ble.dr.async_get", return_value=dev_reg, create=True),
+        patch("custom_components.oclean_ble.er.async_get", return_value=ent_reg, create=True),
+        patch("custom_components.oclean_ble.async_extract_referenced_entity_ids", return_value=sel),
+    ):
         return asyncio.run(handler(SimpleNamespace(data=GET_SESSIONS_SCHEMA(data))))
 
 
@@ -267,9 +283,48 @@ def test_device_target_resolves_to_its_entry():
     _hass, registered, coords = _setup_with_coordinators("e1", "e2")
     handler = registered[SERVICE_GET_SESSIONS][0]
     devices = {"dev2": SimpleNamespace(config_entries={"other_integration", "e2"})}
-    result = _call(handler, {"device_id": ["dev2"]}, devices)
+    result = _call(handler, {"device_id": ["dev2"]}, devices, selected={"referenced_devices": ["dev2"]})
     assert result == {"status": "ok", "sessions": [{"started_at": "e2"}]}
     coords["e2"].async_recent_sessions.assert_awaited_once_with(None, None)
+
+
+def test_entity_target_resolves_to_its_entry():
+    """toothbrush-card calls the action with one of the brush's sensors as entity_id."""
+    _hass, registered, coords = _setup_with_coordinators("e1", "e2")
+    handler = registered[SERVICE_GET_SESSIONS][0]
+    entities = {"sensor.oclean_last_brush_duration": SimpleNamespace(config_entry_id="e1")}
+    result = _call(
+        handler,
+        {"entity_id": "sensor.oclean_last_brush_duration", "start": "2026-12-14T00:00:00.000Z"},
+        entities=entities,
+        selected={"referenced": ["sensor.oclean_last_brush_duration"]},
+    )
+    assert result == {"status": "ok", "sessions": [{"started_at": "e1"}]}
+    start, _end = coords["e1"].async_recent_sessions.await_args.args
+    assert start.utcoffset() == timedelta(0)
+
+
+def test_area_target_ignores_other_integrations():
+    """An area with one brush and unrelated devices/entities resolves to the brush."""
+    _hass, registered, coords = _setup_with_coordinators("e1", "e2")
+    handler = registered[SERVICE_GET_SESSIONS][0]
+    devices = {"brush": SimpleNamespace(config_entries={"e2"}), "lamp": SimpleNamespace(config_entries={"hue"})}
+    entities = {
+        "sensor.oclean_score": SimpleNamespace(config_entry_id="e2"),
+        "light.mirror": SimpleNamespace(config_entry_id="hue"),
+        "input_boolean.x": SimpleNamespace(config_entry_id=None),
+    }
+    result = _call(
+        handler,
+        {"area_id": "bathroom"},
+        devices,
+        entities,
+        selected={
+            "referenced_devices": ["brush", "lamp"],
+            "indirectly_referenced": ["sensor.oclean_score", "light.mirror", "input_boolean.x"],
+        },
+    )
+    assert result == {"status": "ok", "sessions": [{"started_at": "e2"}]}
 
 
 def test_entry_id_and_filters_are_passed():
@@ -283,20 +338,29 @@ def test_entry_id_and_filters_are_passed():
 
 
 @pytest.mark.parametrize(
-    ("data", "devices"),
+    ("data", "selected", "devices"),
     [
-        ({}, None),  # no target
-        ({"entry_id": ["e1", "e2"]}, None),  # two brushes
-        ({"entry_id": "nope"}, None),
-        ({"device_id": "missing"}, {}),
-        ({"device_id": "foreign"}, {"foreign": SimpleNamespace(config_entries={"other_integration"})}),
+        ({}, None, None),  # no target
+        ({"entry_id": ["e1", "e2"]}, None, None),  # two brushes
+        ({"entry_id": "nope"}, None, None),
+        ({"device_id": "missing"}, {"referenced_devices": ["missing"]}, {}),
+        (
+            {"device_id": "foreign"},
+            {"referenced_devices": ["foreign"]},
+            {"foreign": SimpleNamespace(config_entries={"other_integration"})},
+        ),
+        (  # an area with both brushes
+            {"area_id": "bathroom"},
+            {"referenced_devices": ["b1", "b2"]},
+            {"b1": SimpleNamespace(config_entries={"e1"}), "b2": SimpleNamespace(config_entries={"e2"})},
+        ),
     ],
 )
-def test_bad_targets_raise(data, devices):
+def test_bad_targets_raise(data, selected, devices):
     _hass, registered, _ = _setup_with_coordinators("e1", "e2")
     handler = registered[SERVICE_GET_SESSIONS][0]
     with pytest.raises(ServiceValidationError):
-        _call(handler, data, devices)
+        _call(handler, data, devices, selected=selected)
 
 
 def test_schema_rejects_bad_datetime():
