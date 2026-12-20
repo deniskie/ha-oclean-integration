@@ -100,8 +100,6 @@ get_sessions:
     brush (at most the last 30 days, up to 100 sessions), oldest first.
     Sessions are kept from the first poll with this version onwards.
   target:
-    device:
-      integration: oclean_ble
     entity:
       integration: oclean_ble
   fields:
