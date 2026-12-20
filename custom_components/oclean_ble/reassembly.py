@@ -23,13 +23,14 @@ from .parser import (
     SE_RECORD_SIZE,
     T1_C3352G_RECORD_SIZE,
     parse_a1_record,
+    parse_one_record,
     parse_se_record,
     parse_t1_c3352g_record,
     parse_t1_c3385w0_record,
     parse_y3p_stream_record,
     split_t1_records,
 )
-from .protocol import A1_RECORD_MODELS, is_se_model
+from .protocol import A1_RECORD_MODELS, has_unix_records, is_se_model
 
 RecordParser = Callable[..., dict[str, Any]]
 
@@ -43,8 +44,8 @@ def is_t1_header(data: bytes) -> bool:
 
 
 def record_size_for_model(model_id: str | None) -> int:
-    """Full *B# record size: 40 bytes for the Oclean SE, 42 for every other model."""
-    return SE_RECORD_SIZE if is_se_model(model_id) else T1_C3352G_RECORD_SIZE
+    """Full *B# record size: 40 bytes for the Oclean SE and One, 42 for every other model."""
+    return SE_RECORD_SIZE if has_unix_records(model_id) else T1_C3352G_RECORD_SIZE
 
 
 def select_t1_parser(model_id: str | None, first_record: bytes) -> tuple[RecordParser | None, str]:
@@ -56,9 +57,14 @@ def select_t1_parser(model_id: str | None, first_record: bytes) -> tuple[RecordP
     see :func:`resolve_undated_parser`.
     """
     model = str(model_id or "")
-    if is_se_model(model_id):
-        # Oclean SE: 40-byte records with a big-endian Unix timestamp.
-        return parse_se_record, "SE (40-byte Unix)"
+    if has_unix_records(model_id):
+        # Oclean SE / One: 40-byte records with a big-endian Unix timestamp;
+        # only the One's gestureCode counts for the score.
+        return (
+            (parse_se_record, "SE (40-byte Unix)")
+            if is_se_model(model_id)
+            else (parse_one_record, "One (40-byte Unix)")
+        )
     if model_id in A1_RECORD_MODELS:
         # Air 1 family: own record layout (APK g/f mode 1, issue #162).
         return parse_a1_record, "A1"

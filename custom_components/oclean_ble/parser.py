@@ -1022,19 +1022,44 @@ def parse_se_record(record: bytes, **_kwargs: Any) -> dict[str, Any]:
     Sessions dated before 2020 were stamped by a reset brush clock (factory
     default 2016-05-27) and are dropped.
     """
+    return _parse_unix_record(record, "SE", use_gesture_code=False)
+
+
+def parse_one_record(record: bytes, **_kwargs: Any) -> dict[str, Any]:
+    """Parse one 40-byte *B# session record of the Oclean One (OCLEANX1, issue #221).
+
+    APK 4.0.8 handler g/a1 reassembles with ``w.b.d()`` (fixed 40 bytes) and
+    parses with ``androidx/fragment/app/q.java`` ``G()`` (lines 402-541), the
+    same code as the Oclean SE (g/e1), so the layout is the one documented in
+    :func:`parse_se_record`. Device log (FW 1.0.1.18, Rev.D) confirms it:
+    plausible timestamps, pNum 32, 150 s, pressureRatio summing to ~100.
+
+    Differences to the SE seen in that log: the brush clock is right (TYPE1's
+    ``0201`` + datetime works, no SE calibration), and byte 16 (gestureCode,
+    ``q.java:438``) varies (92, 100), so it enters the local score as on the
+    Air 1. Bytes 17-20 carry four values summing to ~100, the rest of the
+    gestureArray is ``0xFF``; their meaning is unconfirmed and they are not
+    mapped to zones.
+    """
+    return _parse_unix_record(record, "One", use_gesture_code=True)
+
+
+def _parse_unix_record(record: bytes, label: str, *, use_gesture_code: bool) -> dict[str, Any]:
+    """Parse one 40-byte *B# record with a Unix timestamp (APK ``q.G``), see the callers."""
     if len(record) < SE_RECORD_SIZE:
-        _LOGGER.debug("Oclean SE record too short (%d bytes): %s", len(record), record.hex())
+        _LOGGER.debug("Oclean %s record too short (%d bytes): %s", label, len(record), record.hex())
         return {}
     raw_hex = record[:SE_RECORD_SIZE].hex()
     timestamp_s = int.from_bytes(record[0:4], "big")
     if timestamp_s in (0, 0xFFFFFFFF):
-        _LOGGER.debug("Oclean SE record without timestamp, raw: %s", raw_hex)
+        _LOGGER.debug("Oclean %s record without timestamp, raw: %s", label, raw_hex)
         return {}
     year = datetime.datetime.fromtimestamp(timestamp_s, datetime.UTC).year
     if year < _SE_MIN_YEAR:
         _LOGGER.debug(
-            "Oclean SE session dated %s ignored: the brush clock was reset "
+            "Oclean %s session dated %s ignored: the brush clock was reset "
             "(sessions brushed before the clock is set again carry no real date). raw: %s",
+            label,
             datetime.datetime.fromtimestamp(timestamp_s, datetime.UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
             raw_hex,
         )
@@ -1057,19 +1082,22 @@ def parse_se_record(record: bytes, **_kwargs: Any) -> dict[str, Any]:
     if all(v <= 100 for v in pressure_ratio):
         result[DATA_LAST_BRUSH_PRESSURE_RATIO] = pressure_ratio
         result[DATA_LAST_BRUSH_PRESSURE_CODE] = _pressure_code(pressure_ratio)
-        score = a1_local_score(pnum, scheduled_s, valid_s, pressure_ratio, 0)
+        gesture_code = record[16] if use_gesture_code else 0
+        score = a1_local_score(pnum, scheduled_s, valid_s, pressure_ratio, gesture_code)
         if score is not None:
             result[DATA_LAST_BRUSH_SCORE] = score
 
     _LOGGER.debug(
-        "Oclean SE record parsed: ts=%d (%s UTC) pNum=%d duration=%s scheduled=%d tz=%d pressureRatio=%s score=%s "
-        "(raw: %s)",
+        "Oclean %s record parsed: ts=%d (%s UTC) pNum=%d duration=%s scheduled=%d tz=%d gestureCode=%d "
+        "pressureRatio=%s score=%s (raw: %s)",
+        label,
         timestamp_s,
         datetime.datetime.fromtimestamp(timestamp_s, datetime.UTC).strftime("%Y-%m-%d %H:%M:%S"),
         pnum,
         result.get(DATA_LAST_BRUSH_DURATION, "n/a"),
         scheduled_s,
         record[15],
+        record[16],
         pressure_ratio,
         result.get(DATA_LAST_BRUSH_SCORE, "n/a"),
         raw_hex,
