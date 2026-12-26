@@ -36,8 +36,8 @@ Connects via Bluetooth every 5 minutes (configurable), reads your brushing sessi
 | Oclean X Ultra | OCLEANV1a | ⚠️ Partial | Battery, time, duration and programme confirmed; score and zones pending (issue #81). |
 | Oclean X Ultra 20 | OCLEANV20 | ⚠️ Partial | Same family as the X Ultra; no device log yet (issue #134). |
 | Oclean SE | OCLEANY2 | ⚠️ Partial | Time, duration, programme and pressure confirmed (FW 1.0.0.7); score computed like the app does for the Air 1. No tooth zones. Brush-scheme select not offered. Firmware below 1.0.0.4 is not supported (issue #141). |
-| Oclean One | OCLEANX1 | ⚠️ Partial | Time, duration, programme and pressure from a device log (FW 1.0.1.18, issue #221); score computed like the app does for the Air 1. No tooth zones, no brush-head lifetime setting, no brush-scheme select. Firmware below 1.0.1.12 is not supported. |
-| Oclean Air 1 variants | OCLEANA1a–f | ⚠️ Partial | Same protocol as the Air 1; OCLEANA1a confirmed (issue #162), the others untested. |
+| Oclean One | OCLEANX1 | ⚠️ Partial | Time, duration, programme and pressure from a device log (FW 1.0.1.18, issue #221); score computed like the app does for the Air 1. Coverage sensor and images from the brush's 4 quadrants; no per-zone values, no brush-head lifetime setting, no brush-scheme select. Firmware below 1.0.1.12 is not supported. |
+| Oclean Air 1 variants | OCLEANA1a–f | ⚠️ Partial | A1a–A1d use the Air 1 protocol, A1e and A1f the X-series protocol. OCLEANA1a confirmed (issue #162), the others untested. |
 | Other Oclean models | – | ⚠️ Unknown | Polled with the standard X-series protocol automatically; a warning in the log asks you to report the model. Please [open an issue](#contributing--feedback). |
 
 **Legend:** ✅ **Tested** – confirmed on real hardware · ⚠️ **Partial / Unconfirmed** – implemented from the official app's code, needs more real-device testing.
@@ -49,7 +49,7 @@ Your model is missing or a field looks wrong? See [Troubleshooting](#troubleshoo
 ## Installation
 
 **Requirements**
-- Home Assistant **2023.4** or newer
+- Home Assistant **2024.12** or newer
 - HA **Bluetooth** integration enabled (built-in; needs a Bluetooth adapter or an ESPHome Bluetooth proxy in range of the brush)
 
 ### Option A – HACS (recommended)
@@ -94,9 +94,9 @@ Entity IDs follow `<platform>.<device_name>_<suffix>`; `<device_name>` is the na
 | Cleaned Zones | `_cleaned_zones` | Number of zones (0–8) brushed; per-zone values as attributes, plus `zone_levels` (`covered` / `too_short` / `not_brushed`, as in the coverage images) | – | ⚠️ |
 | Zone \<name\> | `_zone_<name>` | One sensor per zone (`upper_left_out`, `upper_left_in`, `lower_left_out`, `lower_left_in`, `upper_right_out`, `upper_right_in`, `lower_right_out`, `lower_right_in`); 0 = not brushed | – | ⚠️ |
 | Pressure | `_pressure` | Average brushing pressure (raw 0–255; older devices only) | – | ⚠️ |
-| Pressure Detail | `_pressure_detail` | Average of the 5 pressure segments; segments as attributes | – | ⚠️ |
+| Pressure Detail | `_pressure_detail` | Average of the 5 pressure segments; segments as attributes. **Disabled by default** | – | ⚠️ |
 | Pressure Level | `_pressure_level` | Dominant pressure level (0/50–90, higher = heavier), computed like the app | – | ⚠️ |
-| Power Distribution | `_power_distribution` | Zones with brushing power > 0; per-zone levels (0–3) as attributes | – | ⚠️ |
+| Power Distribution | `_power_distribution` | Zones with brushing power > 0; per-zone levels (0–3) as attributes. **Disabled by default** | – | ⚠️ |
 
 ### Battery and brush head
 
@@ -118,7 +118,7 @@ Entity IDs follow `<platform>.<device_name>_<suffix>`; `<device_name>` is the na
 | Brush Pause | switch | `_brush_pause` | App setting "Toothbrush paused"; read back from the brush. X Pro Elite (`OCLEANY3P`/`Y3PD`/`Y3X`), X Pro Digital (`OCLEANY3PB`) only | ⚠️ |
 | Lift to Wake | switch | `_lift_to_wake` | App setting "Lift toothbrush to wake up"; read back from the brush. Same models as Brush Pause | ⚠️ |
 | Wake-up Mode | switch | `_wake_up_mode` | App setting "Wake-up mode"; read back from the brush. Models above plus Oclean X / X Pro (`OCLEANY3*`), R3L, Z1 and the Air 1 family (`OCLEANA1`-`A1d`) | ⚠️ |
-| Brush Head Lifetime | number | `_brush_head_lifetime` | Brush-head lifetime stored on the brush, in **minutes of brushing** (not days); read back from the brush where it reports a plausible value. Not available on the Air 1 family, whose app has no such setting | ⚠️ |
+| Brush Head Lifetime | number | `_brush_head_lifetime` | Brush-head lifetime stored on the brush, in **minutes of brushing** (not days); read back from the brush where it reports a plausible value. Not available on the Air 1 family and the Oclean One, for which the app has no such setting | ⚠️ |
 | Reset Brush Head | button | `_reset_brush_head` | Resets the brush-head counter on the brush; HA resets its own counter only after the brush confirms (as in the app) | ⚠️ |
 | Sync Time | button | `_sync_time` | Sets the brush clock to HA's time (also done on every poll) | ✅ |
 | Update Now | button | `_update_now` | Polls the brush immediately (same as the `oclean_ble.poll` action) | ✅ |
@@ -141,7 +141,7 @@ show_name: false
 show_state: false
 ```
 
-The pictures follow the light or dark mode of your browser or device, not the Home Assistant theme. They need per-zone data, so they stay unavailable on brushes without tooth zones (e.g. the Air 1 family).
+The pictures follow the light or dark mode of your browser or device, not the Home Assistant theme. They need zone data, so they stay unavailable on brushes that report none (e.g. the Air 1 family). The Oclean One reports 4 quadrants; both sides of a quadrant get the same colour.
 
 ### Diagnostics
 
@@ -187,6 +187,7 @@ All options are under **Settings → Devices & Services → Oclean → Configure
 | Option | Default | What it does |
 |--------|---------|--------------|
 | Poll interval | 300 s | 60–86400 s, or `0` for [manual polling only](#manual-polling) |
+| Poll once a day | off | One poll per day at the **Daily poll time** (default 23:00) instead of the poll interval, which saves the brush battery. If the brush is out of range, it is retried every 15 min, up to 8 times. Poll windows and cooldown do not apply to this poll. Pick a time after your last brushing of the day, so Duration Rating covers the whole day |
 | Poll windows | none | Up to 3 time windows (e.g. morning and evening); outside them the brush is not polled |
 | Post-brush cooldown | 0 h (off) | After a new session, pause polling for this many hours |
 | Delete sessions on the brush after import | off | After the sessions are imported, delete them from the brush, as the Oclean app does after each sync. This keeps the brush's memory from filling up. **Only turn it on if you do not use the Oclean app**: the app can no longer fetch sessions that were deleted. Nothing is deleted if a session was not imported or the transfer was incomplete |
@@ -221,6 +222,22 @@ automation:
       data: {}
 ```
 
+### Reading recent sessions
+
+The `oclean_ble.get_sessions` action returns the sessions the integration has read from one brush, oldest first: at most the last 30 days and 100 sessions. The list starts filling with the first poll on v1.8.0 or newer.
+
+```yaml
+action: oclean_ble.get_sessions
+target:
+  entity_id: sensor.oclean_score
+data:
+  start: "2026-12-01 00:00:00"   # optional, also: end
+response_variable: result
+```
+
+- Target exactly one brush: its device, one of its entities, or an area, floor or label that contains only one Oclean brush. `entry_id` works too.
+- `result.sessions` lists `started_at`, `duration`, `duration_scheduled`, `score`, `coverage` and `pnum` per session; values the brush did not report are left out. `routine_length` repeats `duration_scheduled` for toothbrush-card.
+
 ### Custom brushing programmes
 
 Define named programmes once; they appear in every brush's **Brush Scheme** select next to the presets.
@@ -246,7 +263,7 @@ data:
 ## How it works
 
 - **Session import:** every new session on the brush is imported into HA long-term statistics with its real timestamp, so history graphs are correct. Sessions are deduplicated – nothing is imported twice, also across restarts.
-- **Offline sessions:** sessions brushed while HA was unreachable are imported on the next poll, as long as they are still stored on the brush. The integration never clears the brush's memory; the official app only does so while pairing.
+- **Offline sessions:** sessions brushed while HA was unreachable are imported on the next poll, as long as they are still stored on the brush. The integration deletes sessions from the brush only if you turn on [Delete sessions on the brush after import](#configuration). The official app deletes them after each sync, so sessions it fetched first are not imported.
 - **Clock:** the brush clock is set on every poll.
 - **Stale data:** when the brush is out of range, sensors keep their last value.
 - **Multiple brushes:** each brush is its own config entry (not yet tested with several devices).
@@ -255,8 +272,9 @@ data:
 
 Coverage reproduces the zone diagram the official app draws on the phone:
 
-- **X / X Pro / X Pro Elite (Y3, Y3M, Y3P):** each zone's share is scaled to the session length; a zone counts from 9 s (10 s on OCLEANY3PD).
-- **Newer models** with an `HH…` hardware revision (e.g. OCLEANY3X): a zone counts from 9 s of brushing time.
+- **X / X Pro / X Pro Elite (Y3, Y3M, Y3P):** each zone's share is scaled to the time actually brushed (not the programme length); a zone counts from 9 s (10 s on OCLEANY3PD).
+- **Newer models** with an `HH…` hardware revision (e.g. OCLEANY3X): a zone counts from 9 s of brushing time (8 s on the X Pro Digital, OCLEANY3PB).
+- **Oclean One:** 4 quadrants instead of 8 zones, scaled to the time actually brushed; a quadrant counts from 20 s and adds 25 %.
 
 The coverage % shown in the app itself comes from the Oclean cloud and can differ.
 

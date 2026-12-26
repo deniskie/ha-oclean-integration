@@ -13,7 +13,19 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
+      # The action reports a failed download of hacs.json as "invalid 'hacs.json'
+      # file", so a failure gets one retry. A real error fails both times.
       - name: HACS validation
+        id: first_try
+        continue-on-error: true
+        uses: hacs/action@main
+        with:
+          category: integration
+      - name: Wait before the retry
+        if: steps.first_try.outcome == 'failure'
+        run: sleep 60
+      - name: HACS validation (retry)
+        if: steps.first_try.outcome == 'failure'
         uses: hacs/action@main
         with:
           category: integration
