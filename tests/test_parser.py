@@ -5,6 +5,7 @@ from __future__ import annotations
 import calendar
 import datetime
 import json
+import logging
 
 import pytest
 
@@ -1710,6 +1711,19 @@ def _make_c3352g_record(
     record[8] = duration & 0xFF
     record[33] = score
     return bytes(record)
+
+
+@pytest.mark.parametrize("parse", [parse_t1_c3352g_record, parse_y3p_stream_record])
+def test_record_with_ff_gesture_bytes_and_debug_logging(parse, caplog):
+    """0xFF padding omits the gesture keys; the debug lines must not require them."""
+    record = bytearray(_make_c3352g_record(pnum=55, duration=150, score=75))
+    record[23:31] = b"\xff" * 8
+    caplog.set_level(logging.DEBUG, logger="custom_components.oclean_ble.parser")
+
+    result = parse(bytes(record))
+
+    assert result["last_brush_score"] == 75
+    assert "last_brush_gesture_code" not in result
 
 
 class TestParseT1C3352gRecord:
