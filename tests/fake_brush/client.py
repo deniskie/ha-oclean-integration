@@ -35,6 +35,7 @@ class FakeBleakClient:
         self.brush = brush
         self.is_connected = True
         self._handlers: dict[str, Handler] = {}
+        self.handler_errors: list[Exception] = []  # call_soon would only log them
         self.missing_chars = brush.take_missing_chars()
         self.clear_cache = AsyncMock(return_value=True)
         # _clear_cccd exits early when the characteristic is unknown (as in _make_bleak_client).
@@ -63,7 +64,10 @@ class FakeBleakClient:
     def _deliver(self, uuid: str, payload: bytes) -> None:
         handler = self._handlers.get(uuid)
         if handler is not None:
-            handler(uuid, bytearray(payload))
+            try:
+                handler(uuid, bytearray(payload))
+            except Exception as err:  # noqa: BLE001 – re-raised by the harness
+                self.handler_errors.append(err)
 
     async def _start_notify(self, uuid: str, handler: Handler) -> None:
         uuid = str(uuid)

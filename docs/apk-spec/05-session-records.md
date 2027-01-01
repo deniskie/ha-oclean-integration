@@ -9,7 +9,7 @@ constructed (`i/a.java`).
 
 | Step | What happens | Citation |
 |---|---|---|
-| App asks for records | `OcleanDataService` calls `OcleanBleManager.readRunningData()` with listener `OcleanDataService.d` (skipped for profiles YD0005/YD000E/YD000F) | `com/yunding/noopsychebrushforeign/page/device/OcleanDataService.java:1855-1863` |
+| App asks for records | `OcleanDataService` calls `OcleanBleManager.readRunningData()` with listener `OcleanDataService.d` (skipped for every profile of type 17, 19 or 178, i.e. all WiFi models: the check compares `getType()` with YD0005/YD000E/YD000F, and YD0006, YD000C, YD000D, YD00010 and YD0011–YD0014 share type 17 with YD0005) | `com/yunding/noopsychebrushforeign/page/device/OcleanDataService.java:1855-1863` |
 | API → handler | `readRunningData` → `ag.k` case 4 → `I1111ll` → `handler.S0()` | `com/ocleanble/lib/OcleanBleManager.java:1681-1684`, `ag/k.java:35-36`, `com/ocleanble/lib/OcleanBleManager.java:449-452` |
 | Request | `S0()` writes `0307` (2 bytes, no payload) to **fbb89** (`OCLEAN_SEND_BRUSH_CMD_UUID`) in g/e (both modes), g/f (all modes), g/g, g/i modes 0/1. g/i mode 2 (BAIYAO_W1) sends `0308` on fbb85 instead | `g/e.java:267-279`, `g/f.java:357-372`, `g/g.java:195-199`, `g/i.java:516-532` |
 | Reply | Notifications on **fbb90** (`OCLEAN_RECEIVE_BRUSH_UUID`, field `B`), reassembled by `w.b` | `g/e.java:71,102`, `g/f.java:71,103,134`, `g/g.java:69`, `g/i.java:76,139` |
@@ -114,7 +114,7 @@ Consequences (derived from the rules above):
 - All multi-byte integers are unsigned big-endian
   (`ConverterUtils.bytesToIntBe`, `com/ocleanble/lib/utils/ConverterUtils.java:60-67,289-291`).
 - Records are cut at a **fixed stride** (42, or the header length for
-  `b()`); there is no detection of short records or `0xFF` filler anywhere
+  `b()`; only the WiFi variant `c()` has a length per record, section 4.8); there is no detection of short records or `0xFF` filler anywhere
   in these parsers (section 4.7).
 
 ### 3.1 Date/time fields (identical in every 42-byte variant)
@@ -349,12 +349,19 @@ no `0202` is sent (2.4; `sources-simple/g/b.java:62-68,154-162`). Not
 observed with the app on such a brush; whether the firmware really sends
 fewer than `count × 42` bytes rests on the #154 log **[empirical]**.
 
-### 4.8 Length-prefixed records, g/v0 (000C, 0010, 0012, 0013, 0014)
+### 4.8 Length-prefixed records, WiFi models: g/v0 (000C, 0010, 0012, 0013, 0014), g/r (0005, 0006, 000D, 0011), g/b0 (0007)
 
 Header variant `c()` (§2.1): bytes 7-8 = total data length, data from byte 9.
-Count or length 0 completes the reply; the rest of the packet is stale.
-Record parser: `androidx/fragment/app/q.java:566` `H`. Not yet confirmed from a
-device log (#233, OCLEANY3XB = HH 0010).
+Length 0 completes the reply (`w/b.java:156-183`; the count is only stored). That
+the integration also stops at count 0 is its own rule; in all logged empty
+replies both are 0. The packet may still hold the newest session behind its
+record length **[empirical]** (#37, OCLEANX20).
+Record parser: `androidx/fragment/app/q.java:542` `H` (g/v0, g/b0, 0005) and
+`q.java:666` `I` (0006, 000D, 0011: same bytes 0-31, then magnetometer fields).
+
+**The app never runs this path for these models:** `readRunningData` is skipped
+for type 17 (section 1), their records come from the cloud. The layout is thus
+from unused code and not confirmed from a device log (#233, OCLEANY3XB = HH 0010).
 
 | Record byte | Field |
 |---|---|
@@ -366,7 +373,7 @@ device log (#233, OCLEANY3XB = HH 0010).
 | 13-17 | pressureRatio |
 | 18 | unused |
 | 19 | time zone |
-| 20-27 | 8 zones, seconds (covered from 5 s, `a2/b.java` `J`) |
+| 20-27 | 8 zones, seconds (covered from 5 s, `a2/b.java` `J`, written for 12 zones; 0005/0006 above 7 s, `I`) |
 | 28 | score |
 | 29 / 30 / 31 | schemeType / busBrushing / crossNumber |
 | 32… | pressureProfile (length − 32 bytes) |

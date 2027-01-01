@@ -182,6 +182,7 @@ class TestOcleanY3PStreamSession:
 
         record2 = bytearray(42)  # partial – only first 20 bytes will arrive
         record2[0] = 0x00
+        record2[1:6] = bytes([3, 12, 7, 15, 0])  # its date shows that record 1 is complete
 
         # Header announces count=2 (total_expected = 84 bytes).
         header = bytearray(20)

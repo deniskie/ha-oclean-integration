@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+
+- **Delete sessions on the brush after import: closed the cases in which a session could be lost.** Nothing is deleted any more when a Bluetooth packet was lost, when Home Assistant's recorder rejected the import, when a session was dropped for a date in the future, or when any session in the reply, not just the newest, is missing in the statistics. Older sessions that could not be read before are imported later, without counting as new brushing.
+- **Sessions the brush stored without a clock no longer block the deletion.** They were taken for unreadable, so the brush was never cleared and every poll logged a warning.
+- **Lost packets no longer create sessions that never happened** or a random score. Only records that are certainly complete are used; the rest is read on the next poll.
+- **X Pro 20 and other WiFi models (#37, #233):** hardware `HH 000C 0000` is recognised, the last session is shown again when the brush reports no stored sessions, and hardware `HH 0005`, `0006`, `0007`, `000D` and `0011` uses the same record format. Not yet confirmed by a device log with stored sessions.
+- **Large session stores on slow connections are read completely:** the wait goes on while packets arrive. An empty brush ends the connection about 8 s earlier, which saves its battery.
+- **A session without its own score no longer gets the score and zones of the session before it.**
+- **Coverage and pressure values stay** after a poll without a new session and after a restart.
+- **Sessions from another time zone or from before a clock change have the right time.** The zone stored with each session is used, as in the app.
+- **One record without zone data no longer stops the import of all later ones.**
+- **X Ultra 20:** with the delete option on, the brush is cleared once per session instead of on every poll.
+- **Zone ring image:** the mark shows the model's own threshold, and brushes that report seconds are labelled with them.
+- Unreadable sessions are reported once instead of on every poll, and their raw data only appears in the debug log.
+
+### Notes
+
+- Coverage of the WiFi models counts zones from 5 s on, like the app's tooth view. The app's own percentage counts them from 1 s on, so it can be higher (correction to v1.10.0).
+
 ## [v1.11.0] – 2027-01-01
 
 ### New

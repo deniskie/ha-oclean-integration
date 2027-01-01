@@ -24,7 +24,7 @@ _HEADER_SIZE = len(_HEADER_PREFIX) + 2  # + record count (2 bytes BE)
 class ClockState(enum.Enum):
     """What the brush's clock can stamp into a record."""
 
-    NEVER_SET = "never_set"  # month/day 0 (Y3PB between connections, issue #155)
+    NEVER_SET = "never_set"  # year/month 0 (Y3PB between connections, issue #155)
     NO_YEAR = "no_year"  # RTC runs, year byte 0x00 (Y3/Y3P before an app sync)
     FULL = "full"  # year byte = year - 2000
 
@@ -55,7 +55,7 @@ def encode_record(session: Session, clock: ClockState) -> bytes:
     elif clock is ClockState.NO_YEAR:
         rec[0:3] = bytes([0, w.month, w.day])
     else:
-        rec[0:3] = bytes(3)
+        rec[0:3] = bytes([0, 0, 1])  # the day keeps counting (logs/155/oclean_y3pb_debug.log)
     rec[3:6] = bytes([w.hour, w.minute, w.second])
     rec[6] = session.pnum & 0xFF
     rec[7:9] = session.duration.to_bytes(2, "big")

@@ -113,8 +113,8 @@ CONF_DEVICE_NAME = "device_name"
 CONF_POLL_WINDOWS = "poll_windows"  # str: "HH:MM-HH:MM[, HH:MM-HH:MM, ...]", "" = disabled
 CONF_POST_BRUSH_COOLDOWN = "post_brush_cooldown"  # int hours, 0 = disabled
 # bool: send 0202 (clearRunningDate) after the brush's stored sessions are imported,
-# like the app does after each cloud upload. New entries get True in entry.data;
-# entries created before the option existed have no key and stay off.
+# like the app does after each sync. Off by default (since v1.7.0); entries
+# created before the option existed have no key and stay off too.
 CONF_CLEAR_AFTER_IMPORT = "clear_after_import"
 DIAGRAM_STYLE_ARCH = "arch"  # coverage image: tooth arch
 DIAGRAM_STYLE_RING = "ring"  # coverage image: zone ring with seconds per zone
@@ -147,11 +147,13 @@ BLE_CONNECT_TIMEOUT = 10
 # Post-connect pause before issuing GATT commands (proxy backend needs time to
 # finish processing the GATT service table after establish_connection returns).
 BLE_POST_CONNECT_DELAY = 2.0
-# Time to wait for the first session notification after sending a query command.
-# Must be long enough for the full *B# stream to arrive via an ESPHome BLE proxy:
-# observed rate ~437 B/s → 32 sessions × 42 B = 1 344 B ≈ 3.1 s; 60 sessions ≈ 5.8 s.
-# 8 s gives comfortable headroom for large session counts and slow proxy setups.
+# Time to wait for the session reply after the last query command. Every packet of
+# a *B# stream starts it again, as in the app (g/b.java), so a large store or a slow
+# ESPHome proxy (observed ~437 B/s) does not cut the stream.
 BLE_NOTIFICATION_WAIT = 8
+# A stream may use the poll's total timeout up to this rest, which the battery read
+# and the disconnect need.
+BLE_STREAM_RESERVE = 10
 # Extra wait after receiving a session, allowing the device time to push
 # enrichment notifications (0000 score, 2604 zone pressures).  These are
 # unsolicited pushes the device sends shortly after the 0307 session response.
@@ -282,8 +284,11 @@ INLINE_STORE_CLEAR_MODELS = frozenset({"OCLEANV20"})
 BATTERY_VOLTAGE_MIN_MV = 2500  # plausibility window for a single Li-ion cell
 BATTERY_VOLTAGE_MAX_MV = 4500
 # Sessions stored on the brush: record count from the 0307 *B# header. The brush
-# keeps them until 0202 (clearRunningDate), which the integration never sends.
+# keeps them until 0202 (clearRunningDate), which the integration only sends with
+# CONF_CLEAR_AFTER_IMPORT.
 DATA_STORED_SESSIONS = "stored_sessions"
+#: Poll-internal: a session's time read in HA's zone, only when its record names another zone.
+DATA_SESSION_LOCAL_TS = "session_local_ts"
 #: Oclean SE: brush clock (Unix seconds) read back from the 0302 reply; poll-internal.
 DATA_SE_CLOCK = "se_clock"
 DATA_LAST_POLL = "last_poll"  # Unix timestamp (seconds) of the last successful BLE poll
@@ -321,8 +326,11 @@ AREA_COVERAGE_Y3PD_THRESHOLD = 10
 # an isNewValidBrushTime profile, so the threshold applies to raw zone seconds.
 AREA_COVERAGE_YD0003_THRESHOLD = 8
 
-# WiFi models of handler g/v0 (dentalCast 12, e.g. OCLEANY3XB, issue #233): a2/b.java J
-# rates raw seconds as < 1 / < 5 / else, so a zone is covered from 5 s on.
+# WiFi models with length-prefixed records (dentalCast 12, e.g. OCLEANY3XB, issue #233):
+# a2/b.java J rates raw seconds as < 1 / < 5 / else and the tooth view colours a zone as
+# covered from 5 s on. We use the same limit for the coverage %, so image and sensor agree.
+# Assumption: both app rules are written for 12 zones, the record has 8, and the app's own
+# % already counts zones from 1 s on (xg/c.java:219-231).
 AREA_COVERAGE_V0_THRESHOLD = 5
 
 # Oclean One (OCLEANX1, issue #221): 4 quadrants instead of 8 zones (dentalCast 4,

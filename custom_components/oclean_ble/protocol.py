@@ -11,6 +11,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .const import (
+    AREA_COVERAGE_NORM_THRESHOLD,
+    AREA_COVERAGE_V0_THRESHOLD,
+    AREA_COVERAGE_Y3PD_THRESHOLD,
+    AREA_COVERAGE_YD0003_THRESHOLD,
     CHANGE_INFO_UUID,
     CMD_QUERY_DEVICE_SETTINGS,
     CMD_QUERY_RUNNING_DATA,
@@ -391,7 +395,8 @@ def hh_device_code(hw_revision: str | None) -> str | None:
     """Return the 4-hex-digit device code of an "HH" hardware revision, else None."""
     if not hw_revision or len(hw_revision) < 4 or not hw_revision.startswith("HH"):
         return None
-    return f"{ord(hw_revision[2]):02X}{ord(hw_revision[3]):02X}"
+    code = f"{ord(hw_revision[2]):02X}{ord(hw_revision[3]):02X}"
+    return None if code == "0000" else code  # the app ignores 0000 (DeviceType.java:113)
 
 
 def uses_raw_area_seconds(hw_revision: str | None) -> bool:
@@ -399,20 +404,47 @@ def uses_raw_area_seconds(hw_revision: str | None) -> bool:
     return hh_device_code(hw_revision) in RAW_AREA_SECONDS_CODES
 
 
-#: WiFi models handled by APK g/v0.java: the *B# header also carries the total data
-#: length (w/b.java:151-215) and every record starts with its own length
-#: (androidx/fragment/app/q.java:566 H).
-LENGTH_PREFIXED_RECORD_CODES: frozenset[str] = frozenset({"000C", "0010", "0012", "0013", "0014"})
-#: Used only while the hardware revision is not known.
-LENGTH_PREFIXED_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANY3XB"})
+#: WiFi models whose *B# header also carries the total data length (w/b.java:151-215)
+#: and whose records start with their own length (androidx/fragment/app/q.java:542 H,
+#: :666 I; both have the fields we read at the same place). APK handlers g/v0, g/r
+#: (0005, 0006, 000D, 0011) and g/b0 (0007).
+LENGTH_PREFIXED_RECORD_CODES: frozenset[str] = frozenset(
+    {"0005", "0006", "0007", "000C", "000D", "0010", "0011", "0012", "0013", "0014"}
+)
+#: Used only while the hardware revision is not known. The X Pro 20 and X Ultra
+#: replies in the logs have this header (issue #37).
+LENGTH_PREFIXED_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANY3XB", "OCLEANX20", "OCLEANV1a", "OCLEANV20"})
+#: Codes of that format the app shows with 8 instead of 12 zones, covered above 7 s (a2/b.java:379-401 I).
+_EIGHT_ZONE_WIFI_CODES: frozenset[str] = frozenset({"0005", "0006"})
 
 
 def has_length_prefixed_records(model_id: str | None, hw_revision: str | None) -> bool:
-    """True for devices whose *B# records carry a length prefix (APK g/v0)."""
+    """True for devices whose *B# records carry a length prefix (APK g/v0, g/r, g/b0)."""
+    if model_id == "OCLEANY3D2":
+        return False  # the app never looks at this model's hardware code (DeviceType.java:107-112)
     code = hh_device_code(hw_revision)
     if code is not None:
         return code in LENGTH_PREFIXED_RECORD_CODES
     return model_id in LENGTH_PREFIXED_RECORD_MODELS
+
+
+def coverage_rule(model_id: str | None, hw_revision: str | None) -> tuple[int, bool]:
+    """``(threshold in seconds, compare raw seconds)`` for the zone coverage.
+
+    APK thresholds per profile (a2/b.java:316-342): Y3PD 10, YD0003 8, others 9;
+    WiFi models 5 (J) or 8 (I).
+    """
+    code = hh_device_code(hw_revision)
+    length_prefixed = has_length_prefixed_records(model_id, hw_revision)
+    if model_id == "OCLEANY3PD":
+        threshold = AREA_COVERAGE_Y3PD_THRESHOLD
+    elif length_prefixed and code not in _EIGHT_ZONE_WIFI_CODES:
+        threshold = AREA_COVERAGE_V0_THRESHOLD
+    elif length_prefixed or code == "0003":
+        threshold = AREA_COVERAGE_YD0003_THRESHOLD
+    else:
+        threshold = AREA_COVERAGE_NORM_THRESHOLD
+    return threshold, length_prefixed or uses_raw_area_seconds(hw_revision)
 
 
 def has_gesture_power(hw_revision: str | None) -> bool:
@@ -441,7 +473,7 @@ def format_hw_revision(hw_revision: str | None) -> str | None:
     """Readable hardware revision: ``HH\\x00\\x0b\\x00\\x01`` -> ``HH 000B 0001``."""
     code = hh_device_code(hw_revision)
     if code is None or hw_revision is None:
-        return hw_revision
+        return hw_revision.strip("\x00") if hw_revision else hw_revision
     rest = "".join(f"{ord(ch):02X}" for ch in hw_revision[4:])
     return f"HH {code} {rest}".rstrip()
 

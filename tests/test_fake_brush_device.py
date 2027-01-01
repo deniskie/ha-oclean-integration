@@ -101,7 +101,7 @@ def test_record_keeps_clock_state_of_brush_time():  # issue #155: pre-calibratio
     b.handle_write(WRITE_CHAR_UUID, bytes.fromhex("0201") + bytes(8))
     header = b.handle_write(SEND_BRUSH_CMD_UUID, bytes.fromhex("0307"))[0][1]
     assert b.clock is ClockState.FULL
-    assert header[7:10] == b"\x00\x00\x00"
+    assert header[7:10] == b"\x00\x00\x01"
 
 
 def test_unlisted_02xx_is_unknown():

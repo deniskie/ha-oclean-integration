@@ -1297,8 +1297,8 @@ class TestImportNewSessionsWithRecorder:
 
     @pytest.mark.asyncio
     async def test_metric_add_raises_continues_to_next_metric(self):
-        """Exception in async_add_external_statistics must log and continue (lines 116-123)."""
-        from custom_components.oclean_ble.statistics import import_new_sessions
+        """A rejected metric does not stop the next one; the caller gets an error at the end."""
+        from custom_components.oclean_ble.statistics import StatisticsImportError, import_new_sessions
 
         self._install_dt_util_stub()
         _SD, _SM = self._make_stat_classes()
@@ -1307,15 +1307,17 @@ class TestImportNewSessionsWithRecorder:
 
         with patch("custom_components.oclean_ble.statistics._load_recorder_api", return_value=(_SD, _SM, add_fn)):
             sessions = [{"last_brush_time": 1_700_000_003, DATA_LAST_BRUSH_SCORE: 90}]
-            # Must not raise despite add_fn failing
-            new_ts = await import_new_sessions(hass, "aa_bb_cc_dd_ee_ff", "Oclean", sessions, 0)
+            sessions[0][DATA_LAST_BRUSH_DURATION] = 120
+            with pytest.raises(StatisticsImportError) as err:
+                await import_new_sessions(hass, "aa_bb_cc_dd_ee_ff", "Oclean", sessions, 0)
 
-        assert new_ts == 1_700_000_003
+        assert add_fn.call_count == 2  # the second metric is still tried
+        assert err.value.new_ts == 1_700_000_003
 
     @pytest.mark.asyncio
     async def test_area_stat_add_raises_continues(self):
-        """Exception in async_add_external_statistics for area stats must continue (lines 156-162)."""
-        from custom_components.oclean_ble.statistics import import_new_sessions
+        """The same for the per-zone statistics."""
+        from custom_components.oclean_ble.statistics import StatisticsImportError, import_new_sessions
 
         self._install_dt_util_stub()
         _SD, _SM = self._make_stat_classes()
@@ -1325,9 +1327,10 @@ class TestImportNewSessionsWithRecorder:
 
         with patch("custom_components.oclean_ble.statistics._load_recorder_api", return_value=(_SD, _SM, add_fn)):
             sessions = [{"last_brush_time": 1_700_000_004, DATA_LAST_BRUSH_AREAS: areas}]
-            new_ts = await import_new_sessions(hass, "aa_bb_cc_dd_ee_ff", "Oclean", sessions, 0)
+            with pytest.raises(StatisticsImportError) as err:
+                await import_new_sessions(hass, "aa_bb_cc_dd_ee_ff", "Oclean", sessions, 0)
 
-        assert new_ts == 1_700_000_004
+        assert err.value.new_ts == 1_700_000_004
 
 
 # ---------------------------------------------------------------------------
@@ -2448,39 +2451,39 @@ class TestT1StreamTruncationRobustness:
 
 
 class TestOcleanTzIndex:
-    """Unit tests for the _oclean_tz_index() helper used by 0201 time calibration."""
+    """Unit tests for the oclean_tz_index() helper used by 0201 time calibration."""
 
     def test_utc(self):
-        from custom_components.oclean_ble.coordinator import _oclean_tz_index
+        from custom_components.oclean_ble.parser import oclean_tz_index
 
-        assert _oclean_tz_index(0) == 14  # GMT+00:00 is index 14
+        assert oclean_tz_index(0) == 14  # GMT+00:00 is index 14
 
     def test_cet(self):
-        from custom_components.oclean_ble.coordinator import _oclean_tz_index
+        from custom_components.oclean_ble.parser import oclean_tz_index
 
-        assert _oclean_tz_index(60) == 15  # GMT+01:00
+        assert oclean_tz_index(60) == 15  # GMT+01:00
 
     def test_cest(self):
-        from custom_components.oclean_ble.coordinator import _oclean_tz_index
+        from custom_components.oclean_ble.parser import oclean_tz_index
 
-        assert _oclean_tz_index(120) == 16  # GMT+02:00
+        assert oclean_tz_index(120) == 16  # GMT+02:00
 
     def test_negative_offset(self):
-        from custom_components.oclean_ble.coordinator import _oclean_tz_index
+        from custom_components.oclean_ble.parser import oclean_tz_index
 
-        assert _oclean_tz_index(-300) == 8  # GMT-05:00
+        assert oclean_tz_index(-300) == 8  # GMT-05:00
 
     def test_nearest_for_nonstandard_offset(self):
-        from custom_components.oclean_ble.coordinator import _oclean_tz_index
+        from custom_components.oclean_ble.parser import oclean_tz_index
 
         # GMT+05:45 (Nepal) → index 23; offset = 5*60+45 = 345
-        assert _oclean_tz_index(345) == 23
+        assert oclean_tz_index(345) == 23
 
     def test_result_always_in_valid_range(self):
-        from custom_components.oclean_ble.coordinator import _oclean_tz_index
+        from custom_components.oclean_ble.parser import oclean_tz_index
 
         for offset in range(-720, 780, 30):
-            idx = _oclean_tz_index(offset)
+            idx = oclean_tz_index(offset)
             assert 1 <= idx <= 33, f"index {idx} out of range for offset {offset}"
 
 
@@ -3579,12 +3582,13 @@ class TestT1ShortRecordReassembly:
         for s in sessions:
             assert all(v != 255 for v in (s.get("last_brush_areas") or {}).values())
 
-    def test_partial_flush_keeps_records_after_short_one(self):
-        # Header announces 4 records, only 3 arrive -> recovered by flush_pending.
+    def test_partial_flush_keeps_only_certain_records(self):
+        # Header announces 4 records, only 3 arrive -> recovered by flush_pending,
+        # up to the short one: a full record with lost packets can look like it.
         sessions, flush_pending = self._run([self._FULL_A, self._SHORT, self._FULL_B], 4)
         assert sessions == []
         flush_pending()
-        assert len(sessions) == 3
+        assert len(sessions) == 1
 
 
 # ---------------------------------------------------------------------------

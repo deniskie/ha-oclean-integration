@@ -1939,10 +1939,8 @@ class TestParseT1C3352gRecord:
         # 7 of 8 zones have time > 7 s → round(87.5) = 88 %; pressure not derived here.
         assert result["last_brush_coverage"] == 88
         assert "last_brush_pressure" not in result
-        dt = datetime.datetime.fromtimestamp(result["last_brush_time"])
-        assert dt.year == 2026
-        assert dt.month == 3
-        assert dt.day == 22
+        dt = datetime.datetime.fromtimestamp(result["last_brush_time"], datetime.UTC)
+        assert dt == datetime.datetime(2026, 3, 22, 22, 34, 35, tzinfo=datetime.UTC)  # byte 17 = 15: UTC+1
 
 
 # ---------------------------------------------------------------------------

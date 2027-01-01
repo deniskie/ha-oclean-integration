@@ -73,7 +73,7 @@ def test_empty_stream_without_stale_is_zero_padded():
 
 def test_never_set_clock_zeroes_date():
     rec = encode_record(Session(datetime(2026, 12, 2, 7, 39, 12), duration=180), ClockState.NEVER_SET)
-    assert rec[0:3] == b"\x00\x00\x00"
+    assert rec[0:3] == b"\x00\x00\x01"
     assert rec[3:6] == bytes([7, 39, 12])
 
 

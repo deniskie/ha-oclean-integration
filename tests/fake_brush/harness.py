@@ -80,6 +80,9 @@ async def run_fake_poll(coord: OcleanCoordinator, brush: FakeOcleanBrush) -> Pol
         finally:
             for p in timing_patches:
                 p.stop()
+    for client in result.clients:
+        if client.handler_errors:
+            raise client.handler_errors[0]
     return result
 
 

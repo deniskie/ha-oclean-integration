@@ -191,7 +191,7 @@ All options are under **Settings → Devices & Services → Oclean → Configure
 | Poll once a day | off | One poll per day at the **Daily poll time** (default 23:00) instead of the poll interval, which saves the brush battery. If the brush is out of range, it is retried every 15 min, up to 8 times. Poll windows and cooldown do not apply to this poll. Pick a time after your last brushing of the day, so Duration Rating covers the whole day |
 | Poll windows | none | Up to 3 time windows (e.g. morning and evening); outside them the brush is not polled |
 | Post-brush cooldown | 0 h (off) | After a new session, pause polling for this many hours |
-| Delete sessions on the brush after import | off | After the sessions are imported, delete them from the brush, as the Oclean app does after each sync. This keeps the brush's memory from filling up. **Only turn it on if you do not use the Oclean app**: the app can no longer fetch sessions that were deleted. Nothing is deleted if a session was not imported or the transfer was incomplete |
+| Delete sessions on the brush after import | off | After the sessions are imported, delete them from the brush, as the Oclean app does after each sync. This keeps the brush's memory from filling up. **Only turn it on if you do not use the Oclean app**: the app can no longer fetch sessions that were deleted. Nothing is deleted if a session was not imported or the transfer was incomplete. Exception: sessions the brush stored without a valid date (its clock was not set) can never be imported and are deleted with the others |
 
 ### Manual polling
 
