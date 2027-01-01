@@ -30,10 +30,6 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from . import session_history
 from .ble_utils import is_genuine_cancellation
 from .const import (
-    AREA_COVERAGE_NORM_THRESHOLD,
-    AREA_COVERAGE_V0_THRESHOLD,
-    AREA_COVERAGE_Y3PD_THRESHOLD,
-    AREA_COVERAGE_YD0003_THRESHOLD,
     BATTERY_CHAR_UUID,
     BLE_ACTION_TOTAL_TIMEOUT,
     BLE_COMMAND_REPLY_WAIT,
@@ -47,6 +43,7 @@ from .const import (
     BLE_POST_CONNECT_DELAY,
     BLE_READ_FALLBACK_DELAY,
     BLE_SCHEME_ACK_WAIT,
+    BLE_STREAM_RESERVE,
     BLE_SUBSCRIBE_FIRST_TIMEOUT,
     BLE_SUBSCRIBE_RETRY_TIMEOUT,
     BLE_WRITE_TIMEOUT,
@@ -64,6 +61,7 @@ from .const import (
     CMD_OVER_PRESSURE,
     CMD_QUERY_DEVICE_SETTINGS,
     CMD_QUERY_RUNNING_DATA_NEXT,
+    CMD_QUERY_RUNNING_DATA_T1,
     CMD_RAISE_WAKE,
     CMD_SET_BINDING_SUCCESS,
     CMD_SET_BRUSH_SCHEME,
@@ -99,6 +97,7 @@ from .const import (
     DATA_OVER_PRESSURE,
     DATA_RAISE_WAKE,
     DATA_SE_CLOCK,
+    DATA_SESSION_LOCAL_TS,
     DATA_STORED_SESSIONS,
     DATA_SW_VERSION,
     DATA_WAKE_UP_MODE,
@@ -119,10 +118,12 @@ from .const import (
 from .models import OcleanDeviceData
 from .parser import (
     is_undated_record,
+    oclean_tz_index,
     parse_battery,
     parse_device_settings_frame,
     parse_notification,
     parse_se_clock,
+    parse_y3p_stream_record,
 )
 from .program_utils import validate_program_steps
 from .protocol import (
@@ -130,18 +131,17 @@ from .protocol import (
     UNKNOWN,
     DeviceProtocol,
     allows_short_records,
+    coverage_rule,
     format_hw_revision,
     has_device_brush_head,
     has_gesture_power,
     has_length_prefixed_records,
     has_unix_records,
-    hh_device_code,
     is_known_model,
     is_se_model,
     needs_binding_confirmation,
     needs_clock_probe,
     protocol_for_model,
-    uses_raw_area_seconds,
 )
 from .reassembly import (
     SettingsFrameAssembler,
@@ -151,7 +151,7 @@ from .reassembly import (
     resolve_undated_parser,
     select_t1_parser,
 )
-from .statistics import import_new_sessions
+from .statistics import StatisticsImportError, import_new_sessions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -478,6 +478,12 @@ _PERSISTENT_KEYS = (
     DATA_LAST_BRUSH_AREAS,
     DATA_LAST_BRUSH_ZONE_LEVELS,
     DATA_LAST_BRUSH_QUADRANTS,
+    DATA_LAST_BRUSH_COVERAGE,
+    DATA_LAST_BRUSH_PRESSURE_RATIO,
+    DATA_LAST_BRUSH_PRESSURE_CODE,
+    DATA_LAST_BRUSH_GESTURE_CODE,
+    DATA_LAST_BRUSH_GESTURE_ARRAY,
+    DATA_LAST_BRUSH_POWER_ARRAY,
     DATA_LAST_BRUSH_PNUM,
     DATA_MODEL_ID,
     DATA_OVER_PRESSURE,
@@ -488,7 +494,8 @@ _PERSISTENT_KEYS = (
 )
 
 # Transient key in the per-poll ``collected`` dict (never persisted): True when the
-# *B# stream delivered every record its header announced.
+# *B# stream arrived without a gap, delivered every record its header announced, all
+# of them could be read (or carry no date) and none was dropped for a future date.
 _STORED_STREAM_COMPLETE = "_stored_stream_complete"
 
 # Fields delivered by enrichment notifications (0000/2604) that carry no timestamp.
@@ -523,51 +530,15 @@ _SESSION_SNAPSHOT_KEYS: tuple[str, ...] = (
     DATA_LAST_BRUSH_POWER_ARRAY,
 )
 
+# Imported session times kept in the store; a brush holds far fewer sessions.
+_IMPORTED_TS_MAX = 500
+
 # All notify characteristics across all device types (used as fallback set for
 # the UNKNOWN protocol and referenced in tests via _NOTIFY_CHARS).
 _NOTIFY_CHARS: tuple[str, ...] = UNKNOWN.notify_chars
 
 # DIS re-read interval: 24 h in seconds. Info only changes after firmware updates.
 _DIS_REFRESH_INTERVAL = 86_400
-
-# Oclean GMT offset table (1-based, 33 entries) – from DateUtils.java / C3352g.java.
-# Used to map the local UTC offset to the tzIndex byte in the 0201 calibration command.
-_TZ_OFFSETS_MIN: tuple[int, ...] = (
-    -720,
-    -660,
-    -600,
-    -540,
-    -480,
-    -420,
-    -360,
-    -300,
-    -240,
-    -210,
-    -180,
-    -120,
-    -60,
-    0,
-    60,
-    120,
-    180,
-    210,
-    240,
-    270,
-    300,
-    330,
-    345,
-    360,
-    390,
-    420,
-    480,
-    540,
-    570,
-    600,
-    660,
-    720,
-    780,
-)
-
 
 #: Tolerance for session timestamps ahead of the HA clock (device clock drift,
 #: timezone handling). Anything beyond this is a mis-parsed record (issue #172).
@@ -593,9 +564,26 @@ def _is_plausible_session_ts(ts: Any, now: float | None = None) -> bool:
     return ts <= now + MAX_SESSION_TS_FUTURE_SKEW_S
 
 
-def _oclean_tz_index(offset_minutes: int) -> int:
-    """Return the 1-based Oclean timezone index closest to *offset_minutes*."""
-    return min(range(len(_TZ_OFFSETS_MIN)), key=lambda i: abs(_TZ_OFFSETS_MIN[i] - offset_minutes)) + 1
+def _decode_dis_value(raw: bytes) -> str:
+    """Text of a Device Information characteristic.
+
+    An "HH" hardware revision is binary behind the prefix and is kept byte for
+    byte: 0x0B and 0x0C count as whitespace and 0x00 as padding otherwise, so
+    ``HH 000C 0000`` lost its code (issue #37).
+    """
+    if raw[:2] == b"HH":
+        return raw.decode("latin-1")
+    return raw.decode("utf-8").strip("\x00").strip()
+
+
+class _SessionReply:
+    """Progress of the 0307 reply on the current connection."""
+
+    def __init__(self, started: float | None = None) -> None:
+        self.started = started  # loop time of the connection
+        self.active = False  # a *B# stream is being received
+        self.last_packet = 0.0  # loop time of its last packet
+        self.done = asyncio.Event()  # the whole reply arrived
 
 
 class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
@@ -645,6 +633,17 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         # last_session_ts is reset on load so the device's backlog is re-imported
         # into statistics without being counted again (issue #172).
         self._new_session_baseline_ts: int = 0
+        # Sessions on the brush that are in the statistics. Newer than _last_session_ts
+        # is not enough to tell: an older record may have been unreadable or cut off
+        # when a newer one was imported. None: store from a version without the list.
+        self._imported_ts: set[int] | None = None
+        # Time of the newest session in HA's zone when its record names another zone.
+        self._last_session_local_ts: int | None = None
+        # X Ultra 20: session of the last confirmed 0202; the reply may keep showing it.
+        self._inline_cleared_ts: int = 0
+        self._statistics_failed = False  # log a persistent failure once
+        self._warned_records: set[str] = set()  # unreadable records already reported
+        self._session_reply = _SessionReply()
         # Newest session already announced via EVENT_BRUSH_SESSION. Own cursor:
         # _last_session_ts only advances when the statistics import works, and
         # events must not repeat when it does not. None = never set (fresh
@@ -1329,6 +1328,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 )
                 self._last_session_ts = fallback
                 self._new_session_baseline_ts = fallback or int(time.time())
+            imported = stored.get("imported_ts")
+            if isinstance(imported, list):
+                self._imported_ts = {ts for ts in imported if isinstance(ts, int)}
+            self._last_session_local_ts = stored.get("last_session_local_ts")
+            self._inline_cleared_ts = stored.get("inline_cleared_ts") or 0
             self._area_remind = stored.get("area_remind")
             self._over_pressure = stored.get("over_pressure")
             stored_switches = stored.get("device_switches") or {}
@@ -1429,6 +1433,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         await self._store.async_save(
             {
                 "last_session_ts": self._last_session_ts,
+                "imported_ts": None if self._imported_ts is None else sorted(self._imported_ts),
+                "last_session_local_ts": self._last_session_local_ts,
+                "inline_cleared_ts": self._inline_cleared_ts,
                 "area_remind": self._area_remind,
                 "over_pressure": self._over_pressure,
                 "device_switches": self._device_switches,
@@ -1487,7 +1494,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         if DATA_BATTERY in collected:
             collected[DATA_BATTERY_UPDATED] = collected[DATA_LAST_POLL]
 
-        # Count new sessions before _import_new_sessions updates _last_session_ts
+        all_sessions = self._resolve_record_zones(collected, all_sessions)
+
+        # Count new sessions before _import_sessions updates _last_session_ts
         count_threshold = max(self._last_session_ts, self._new_session_baseline_ts)
         new_session_count = sum(1 for s in all_sessions if s.get(DATA_LAST_BRUSH_TIME, 0) > count_threshold)
         self._add_daily_brush_time(all_sessions, count_threshold)
@@ -1496,13 +1505,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         # Import new sessions into HA long-term statistics
         if all_sessions:
-            mac_slug = self._mac.replace(":", "_").lower()
-            new_ts = await import_new_sessions(
-                self.hass, mac_slug, self._device_name, all_sessions, self._last_session_ts
-            )
-            if new_ts > self._last_session_ts:
-                self._last_session_ts = new_ts
-                self._log.debug("updated last_session_ts to %d", self._last_session_ts)
+            await self._import_sessions(all_sessions)
 
         # Post-brush cooldown: pause polling for N hours after a new session
         if new_session_count > 0 and self._post_brush_cooldown_s > 0:
@@ -1527,6 +1530,101 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             await self._save_store()
 
         return merged
+
+    def _resolve_record_zones(
+        self, collected: dict[str, Any], all_sessions: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Recognise sessions already known under their time in HA's zone.
+
+        A record from another time zone (or from before a DST change) is now dated
+        with its own zone. The same session is known under the local time from an
+        older version, and the 13-byte inline form of a record has no zone byte.
+        """
+        collected.pop(DATA_SESSION_LOCAL_TS, None)
+        local_ts = {s[DATA_LAST_BRUSH_TIME]: s.pop(DATA_SESSION_LOCAL_TS, None) for s in all_sessions}
+        if self._imported_ts is None:
+            for ts, local in local_ts.items():
+                if local is not None and local <= self._last_session_ts:
+                    self._last_session_ts = max(self._last_session_ts, ts)
+
+        inline_copy = self._last_session_local_ts
+        if inline_copy is not None and not collected.get(DATA_STORED_SESSIONS):
+            all_sessions = [s for s in all_sessions if s[DATA_LAST_BRUSH_TIME] != inline_copy]
+            if collected.get(DATA_LAST_BRUSH_TIME) == inline_copy:
+                for key in _SESSION_SNAPSHOT_KEYS:
+                    collected.pop(key, None)
+        newest = max(local_ts, default=0)
+        if newest >= self._last_session_ts and newest != inline_copy and newest:
+            self._last_session_local_ts = local_ts[newest]
+        return all_sessions
+
+    async def _import_sessions(self, all_sessions: list[dict[str, Any]]) -> None:
+        """Import the sessions that are not in the statistics yet.
+
+        Besides the sessions newer than ``_last_session_ts`` these are older ones
+        that an earlier poll could not read or write. They go into the statistics
+        and the history, but do not count as new brushing.
+        """
+        previous_ts = self._last_session_ts
+        known = self._imported_ts
+        if known is None:
+            # First poll with this list: the history tells which sessions were read.
+            # Importing one again is harmless (same row), deleting it unread is not.
+            known = {e["ts"] for e in self._session_history if e["ts"] <= previous_ts}
+        late = [
+            s for s in all_sessions if s[DATA_LAST_BRUSH_TIME] <= previous_ts and s[DATA_LAST_BRUSH_TIME] not in known
+        ]
+        imported = set(known)
+        late_ts: int | None = previous_ts
+
+        new_ts = await self._write_statistics(all_sessions, previous_ts)
+        if new_ts is not None:
+            imported.update(
+                s[DATA_LAST_BRUSH_TIME] for s in all_sessions if previous_ts < s[DATA_LAST_BRUSH_TIME] <= new_ts
+            )
+        if late:
+            # A statistics row covers one hour and the last session in it wins.
+            newest_in_hour: dict[int, int] = {}
+            for s in all_sessions:
+                hour = s[DATA_LAST_BRUSH_TIME] // 3600
+                newest_in_hour[hour] = max(newest_in_hour.get(hour, 0), s[DATA_LAST_BRUSH_TIME])
+            rows = [s for s in late if newest_in_hour[s[DATA_LAST_BRUSH_TIME] // 3600] == s[DATA_LAST_BRUSH_TIME]]
+            late_ts = await self._write_statistics(rows, 0) if rows else previous_ts
+            if late_ts is not None:
+                imported.update(s[DATA_LAST_BRUSH_TIME] for s in late if s[DATA_LAST_BRUSH_TIME] <= late_ts)
+                self._session_history = session_history.merge_new_sessions(self._session_history, late, 0)
+                self._log.debug("imported %d older session(s) missed before", len(late))
+        if new_ts is not None and late_ts is not None:
+            self._statistics_failed = False
+        self._imported_ts = set(sorted(imported)[-_IMPORTED_TS_MAX:])
+
+    async def _write_statistics(self, sessions: list[dict[str, Any]], last_ts: int) -> int | None:
+        """Run the statistics import; None when the recorder rejected it.
+
+        ``_last_session_ts`` moves on either way, so a broken recorder does not
+        make the same sessions count as new brushing on every poll. The import is
+        tried again as long as the sessions are on the brush.
+        """
+        mac_slug = self._mac.replace(":", "_").lower()
+        result: int | None
+        try:
+            new_ts = result = await import_new_sessions(self.hass, mac_slug, self._device_name, sessions, last_ts)
+        except StatisticsImportError as err:
+            new_ts, result = err.new_ts, None
+            self._log.log(
+                logging.DEBUG if self._statistics_failed else logging.WARNING,
+                "statistics import failed, the sessions stay on the brush: %s",
+                err,
+            )
+            self._statistics_failed = True
+        if new_ts > self._last_session_ts:
+            self._last_session_ts = new_ts
+            self._log.debug("updated last_session_ts to %d", self._last_session_ts)
+        return result
+
+    def _is_imported(self, session: dict[str, Any]) -> bool:
+        ts = int(session.get(DATA_LAST_BRUSH_TIME) or 0)
+        return ts <= self._last_session_ts if self._imported_ts is None else ts in self._imported_ts
 
     async def _connect_and_read(self, collected: dict[str, Any], retry: bool = False) -> list[dict[str, Any]]:
         """Open one BLE connection, run the poll sequence, always disconnect."""
@@ -1614,9 +1712,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         new_ts = collected.get(DATA_LAST_BRUSH_TIME, 0)
         prev_ts = self._last_raw.get(DATA_LAST_BRUSH_TIME) or 0
         if new_ts and new_ts > prev_ts:
-            # The durations are persistent keys, but some inline records carry no
-            # real duration (OCLEANX20/V1a): never show the previous session's.
-            for key in (*_ENRICHMENT_KEYS, DATA_LAST_BRUSH_DURATION, DATA_LAST_BRUSH_DURATION_SCHEDULED):
+            # Some inline records also lack the duration (OCLEANX20/V1a): never show
+            # any value of the previous session.
+            for key in _SESSION_SNAPSHOT_KEYS:
                 if key not in collected:
                     merged.pop(key, None)
 
@@ -1634,9 +1732,13 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         return merged
 
     def _inline_store_clear_due(self, collected: dict[str, Any], all_sessions: list[dict[str, Any]]) -> bool:
-        """True when an X Ultra 20 count-0 reply carried a session to clear."""
+        """True when an X Ultra 20 count-0 reply carried a session that is not cleared yet.
+
+        The reply may keep showing the last session after 0202.
+        """
         model_id = str(self._last_raw.get(DATA_MODEL_ID) or collected.get(DATA_MODEL_ID) or "")
-        return model_id in INLINE_STORE_CLEAR_MODELS and bool(all_sessions)
+        newest = max((int(s.get(DATA_LAST_BRUSH_TIME) or 0) for s in all_sessions), default=0)
+        return model_id in INLINE_STORE_CLEAR_MODELS and newest > 0 and newest != self._inline_cleared_ts
 
     async def _clear_stored_sessions(
         self,
@@ -1651,15 +1753,15 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         after the statistics import and the store save, and only when:
 
         * the brush reported stored sessions (*B# header count > 0),
-        * every announced record arrived (a timed-out stream is kept) and could
-          be read (records without a brush clock do not count, they can never
-          be imported),
+        * every announced record arrived (a stream with missing bytes is kept) and
+          could be read (records without a brush clock do not count, they can
+          never be imported),
         * at least one session was read, and
-        * the newest received session is imported (``_last_session_ts``).
+        * every received session is in the statistics (``_imported_ts``).
 
         X Ultra 20 (``INLINE_STORE_CLEAR_MODELS``): the header count is always 0
         and the reply carries the oldest stored session. It is cleared when that
-        session arrived in this poll and is imported.
+        session is imported and was not cleared before (``_inline_cleared_ts``).
 
         0202 deletes every stored session, so one finished in the few seconds
         between the two connections would be lost.
@@ -1679,13 +1781,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         elif not all_sessions:
             self._log.info("clear stored sessions: skipped, no session could be read from %d record(s)", stored)
             return False
-        newest = max((int(s.get(DATA_LAST_BRUSH_TIME) or 0) for s in all_sessions), default=0)
-        if newest > self._last_session_ts:
-            self._log.warning(
-                "clear stored sessions: skipped, newest session %d is not imported (last imported %d)",
-                newest,
-                self._last_session_ts,
-            )
+        missing = [s.get(DATA_LAST_BRUSH_TIME) for s in all_sessions if not self._is_imported(s)]
+        if missing:
+            self._log.info("clear stored sessions: skipped, not in the statistics: %s", missing)
             return False
 
         async def _action(client: BleakClient) -> None:
@@ -1697,9 +1795,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         try:
             await self._run_ble_action("clear stored sessions", _action)
-        except (BleakError, HomeAssistantError, TimeoutError) as err:
-            self._log.warning("clear stored sessions: failed, the sessions stay on the brush: %s", err)
+        except Exception as err:  # noqa: BLE001 – the poll itself succeeded; proxies also raise IndexError
+            self._log.warning("clear stored sessions: failed, the sessions stay on the brush: %r", err)
             return False
+        if not int(collected.get(DATA_STORED_SESSIONS) or 0):
+            self._inline_cleared_ts = max(int(s.get(DATA_LAST_BRUSH_TIME) or 0) for s in all_sessions)
         self._log.info("clear stored sessions: the brush deleted %d imported session(s)", stored)
         return True
 
@@ -1712,6 +1812,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         cached_model = self._last_raw.get(DATA_MODEL_ID)
         self._protocol = protocol_for_model(cached_model)
         self._se_calibration_sent = None
+        self._session_reply = _SessionReply(asyncio.get_running_loop().time())
         self._log.debug(
             "poll start: mac=%s ts=%d protocol=%s (model=%s)",
             self._mac,
@@ -1757,9 +1858,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         prevent a stale 5a00 push from overwriting a more-recent 0307 timestamp,
         merges fields into *collected*, and appends new sessions to *all_sessions*.
 
-        *flush_pending* flushes any complete 42-byte records already accumulated
-        in the *B# reassembly buffer.  Call it after the session-wait timeout to
-        recover records that arrived before the BLE connection is torn down.
+        *flush_pending* flushes the records already accumulated in the *B#
+        reassembly buffer that are certainly complete.  Call it after the
+        session-wait timeout to recover records that arrived before the BLE
+        connection is torn down.  Later packets of that stream are ignored.
 
         Multi-packet reassembly (*B# format):
         OCLEANY3 sends session records split across multiple BLE packets: a
@@ -1787,6 +1889,8 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         log = self._log  # capture for use in the closure
         stream = T1StreamAssembler()
         settings = SettingsFrameAssembler()
+        reply = self._session_reply
+        pushed: dict[str, Any] = {}  # session values from pushes without a timestamp (0000/2604)
 
         def _accept_settings(frame: bytes) -> None:
             """Merge a reassembled 0302 frame; the Oclean SE frame also carries its clock."""
@@ -1816,8 +1920,14 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             # timestamp — e.g. a misaligned duplicate from a truncated stream — cannot
             # clobber the first, correctly-parsed record.  Enrichment notifications
             # (0000, 2604) carry no timestamp (incoming_ts = None) so always update.
-            if incoming_ts is None or incoming_ts > collected.get(DATA_LAST_BRUSH_TIME, 0):
+            if incoming_ts is None:
+                pushed.update({k: v for k, v in parsed.items() if k in _SESSION_SNAPSHOT_KEYS})
                 collected.update(parsed)
+            elif incoming_ts > collected.get(DATA_LAST_BRUSH_TIME, 0):
+                # A record without a score or zones must not keep the previous record's.
+                for key in (*_SESSION_SNAPSHOT_KEYS, DATA_SESSION_LOCAL_TS):
+                    collected.pop(key, None)
+                collected.update({**pushed, **parsed})
             if incoming_ts and incoming_ts not in seen_ts:
                 seen_ts.add(incoming_ts)
                 all_sessions.append(dict(parsed))
@@ -1825,22 +1935,42 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
 
         def _flush_stream() -> None:
             """Parse all complete records from the *B# buffer."""
-            records, parse_fn, count = stream.take()
+            records, parse_fn, count, complete = stream.take()
+            reply.active = False
             if parse_fn is None:
                 parse_fn = resolve_undated_parser(records)
                 log.debug("*B# undated first record: using %s", parse_fn.__name__)
             parse_kwargs = self._record_parse_kwargs(collected)
-            log.debug("*B# reassembly complete: parsing %d record(s)", len(records))
+            log.debug("*B# reassembly %s: parsing %d record(s)", "complete" if complete else "cut off", len(records))
             model_id = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None)
             unreadable = 0
             for chunk in records:
-                parsed = parse_fn(chunk, **parse_kwargs)
-                if not parsed.get(DATA_LAST_BRUSH_TIME) and not is_undated_record(chunk, has_unix_records(model_id)):
+                try:
+                    parsed = parse_fn(chunk, **parse_kwargs)
+                except Exception:
+                    log.debug("*B# record parser failed", exc_info=True)
+                    parsed = {}
+                if not parsed.get(DATA_LAST_BRUSH_TIME) and not is_undated_record(
+                    chunk, has_unix_records(model_id), year_optional=parse_fn is parse_y3p_stream_record
+                ):
                     unreadable += 1
-                    log.warning("*B# record could not be read: %s", chunk.hex())
+                    log.debug("*B# record could not be read: %s", chunk.hex())
+                    self._warn_record_once(
+                        chunk.hex(),
+                        "a session stored on the brush could not be read and is not imported; "
+                        "enable debug logging to see its data",
+                    )
                 _accept(parsed)
+            if complete and len(records) < count:
+                self._warn_record_once(
+                    f"{len(records)}/{count}",
+                    "the brush announced %d stored session(s), but only %d could be told apart; "
+                    "enable debug logging and report the log",
+                    count,
+                    len(records),
+                )
             # Gates 0202: a session this version cannot read must stay on the brush.
-            collected[_STORED_STREAM_COMPLETE] = len(records) >= count and not unreadable
+            collected[_STORED_STREAM_COMPLETE] = complete and len(records) >= count and not unreadable
 
         def _start_stream(data: bytes, src: str | None, parsed: dict[str, Any]) -> None:
             """Handle a 0307 *B# header (payload[3:5] = record count, BE)."""
@@ -1852,7 +1982,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             hw = collected.get(DATA_HW_REVISION) or (self.data.hw_revision if self.data else None)
             if has_length_prefixed_records(model_id, hw):
                 if record_count == 0:
-                    return  # the rest of the packet is stale filler (w/b.java:151-215)
+                    # Filler, or the newest session behind its length (issue #37);
+                    # the parser drops filler because it has no plausible date.
+                    if payload[5] == 0:
+                        _accept(parsed)
+                    return
                 stream.start_length_prefixed(payload[5:], record_count, src)
                 log.debug("*B# header: count=%d, expected=%d bytes, length-prefixed", record_count, stream.expected)
                 if stream.is_complete():
@@ -1883,6 +2017,15 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             if stream.is_complete():
                 _flush_stream()
 
+        def _stream_progress() -> None:
+            """Tell _wait_for_sessions how far the 0307 reply is."""
+            reply.active = stream.in_progress
+            if reply.active:
+                with contextlib.suppress(RuntimeError):  # no running loop in synchronous tests
+                    reply.last_packet = asyncio.get_running_loop().time()
+            else:
+                reply.done.set()
+
         def _reply_complete() -> None:
             if reply_received is not None:
                 reply_received.set()
@@ -1910,6 +2053,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 if stream.is_complete():
                     _flush_stream()
                     _reply_complete()
+                _stream_progress()
+                return
+            if stream.is_late(src) and not is_t1_header(data):
+                log.debug("*B# packet after the partial flush ignored")
                 return
 
             # --- '#'-framed 0302 settings reply (issue #154) ---
@@ -1932,6 +2079,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             # reassembly handles the data.
             if is_t1_header(data):
                 _start_stream(data, src, parsed)
+                _stream_progress()
                 if not stream.in_progress:
                     _reply_complete()
                 return
@@ -1939,7 +2087,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             _reply_complete()
 
         def flush_pending() -> None:
-            """Flush any complete records buffered so far.
+            """Flush the records buffered so far that are certainly complete.
 
             Called after the BLE session-wait timeout to recover records that
             arrived before the connection is torn down but before the full
@@ -1949,13 +2097,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 log.debug("0302 partial flush: %d/%d bytes", len(settings.buf), settings.expected)
                 _accept_settings(settings.take())
             if stream.in_progress and stream.buf:
-                # split_t1_records drops an incomplete trailing fragment itself.
-                log.debug(
-                    "*B# partial flush: %d/%d bytes, flushing %d complete record(s)",
-                    len(stream.buf),
-                    stream.expected,
-                    len(stream.records()),
-                )
+                log.debug("*B# partial flush: %d/%d bytes", len(stream.buf), stream.expected)
                 _flush_stream()
 
         return handler, flush_pending
@@ -1965,22 +2107,18 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         model = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None) or ""
         # Devices the app identifies by an "HH" hardware revision (issue #154).
         hw = collected.get(DATA_HW_REVISION) or (self.data.hw_revision if self.data else None)
-        length_prefixed = has_length_prefixed_records(model, hw)
-        # APK coverage thresholds per profile (a2/b.java:316-342): Y3PD 10, YD0003 8, others 9;
-        # g/v0 WiFi models 5 (a2/b.java J).
-        if model == "OCLEANY3PD":
-            threshold = AREA_COVERAGE_Y3PD_THRESHOLD
-        elif length_prefixed:
-            threshold = AREA_COVERAGE_V0_THRESHOLD
-        elif hh_device_code(hw) == "0003":
-            threshold = AREA_COVERAGE_YD0003_THRESHOLD
-        else:
-            threshold = AREA_COVERAGE_NORM_THRESHOLD
+        threshold, raw_seconds = coverage_rule(model, hw)
         return {
             "coverage_norm_threshold": threshold,
-            "raw_area_seconds": length_prefixed or uses_raw_area_seconds(hw),
-            "include_gesture_power": not length_prefixed and has_gesture_power(hw),
+            "raw_area_seconds": raw_seconds,
+            "include_gesture_power": not has_length_prefixed_records(model, hw) and has_gesture_power(hw),
         }
+
+    def _warn_record_once(self, key: str, message: str, *args: Any) -> None:
+        """The brush sends its whole store on every poll, so report each record only once."""
+        if key not in self._warned_records:
+            self._warned_records.add(key)
+            self._log.warning(message, *args)
 
     async def _run_ble_queries(
         self,
@@ -2165,10 +2303,11 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             DATA_SW_VERSION: DIS_SW_REV_UUID,
         }
         got_fresh_model = False
+        hw_settled = True
         for key, uuid in dis_chars.items():
             try:
                 raw = await client.read_gatt_char(uuid)
-                collected[key] = raw.decode("utf-8").strip("\x00").strip()
+                collected[key] = _decode_dis_value(bytes(raw))
                 self._log.debug("DIS %s: %s", key, collected[key])
                 if key == DATA_MODEL_ID and collected[key]:
                     got_fresh_model = True
@@ -2180,13 +2319,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 cached = self._last_raw.get(key)
                 if cached:
                     collected[key] = cached
+                elif key == DATA_HW_REVISION and not _is_char_not_found(err):
+                    hw_settled = False
 
         # Only advance the refresh timestamp once we freshly read the MODEL ID –
         # the field that selects the protocol profile.  Advancing on a partial
         # read (HW/SW only) would lock the protocol to UNKNOWN for 24 h when the
         # MODEL characteristic is flaky (issue #102); leaving the timer unchanged
-        # makes the next poll retry the read.
-        if got_fresh_model:
+        # makes the next poll retry the read.  The same goes for a failed read of the
+        # HW revision (unless the brush has none): it selects the record format.
+        if got_fresh_model and hw_settled:
             self._dis_last_read_ts = time.time()
 
         # Update protocol profile based on the freshly read model ID.
@@ -2258,6 +2400,9 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             else:
                 dropped.append(session)
                 self._log.warning("dropped session with implausible future ts=%s", ts)
+
+        if dropped:
+            collected[_STORED_STREAM_COMPLETE] = False  # not imported, so 0202 must not delete it
 
         if not _is_plausible_session_ts(collected.get(DATA_LAST_BRUSH_TIME)):
             self._log.warning(
@@ -2460,7 +2605,7 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             now = datetime.datetime.now().astimezone()
             utc_offset = now.utcoffset()
             offset_min = int(utc_offset.total_seconds() / 60) if utc_offset is not None else 0
-            tz_idx = _oclean_tz_index(offset_min)
+            tz_idx = oclean_tz_index(offset_min)
             weekday = (now.weekday() + 1) % 7  # Python Mon=0..Sun=6 → Oclean Sun=0..Sat=6
             payload = bytes(
                 [
@@ -2760,14 +2905,36 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                     )
 
         wait = notify_wait if notify_wait is not None else float(BLE_NOTIFICATION_WAIT)
-        # Wait for first session notification (or timeout if device has no records)
-        try:
-            await asyncio.wait_for(session_received.wait(), timeout=wait)
-        except asyncio.TimeoutError:
-            self._log.debug(
-                "no session notification within %.1f s (device may have no records)",
-                wait,
-            )
+        ends_with_0307 = bool(commands) and commands[-1][1] == CMD_QUERY_RUNNING_DATA_T1
+        await self._wait_for_sessions(session_received, wait, ends_with_0307)
+
+    async def _wait_for_sessions(self, session_received: asyncio.Event, wait: float, ends_with_0307: bool) -> None:
+        """Wait for the first session, or for the whole 0307 reply once it started.
+
+        Every packet of a *B# stream starts *wait* again (APK g/b.java), within the
+        poll's total timeout. With *ends_with_0307* a complete 0307 reply without a
+        session ends the wait too; other profiles ask for sessions in several ways.
+        """
+        reply = self._session_reply
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        limit = (start if reply.started is None else reply.started) + BLE_POLL_TOTAL_TIMEOUT - BLE_STREAM_RESERVE
+        while True:
+            if not reply.active and (session_received.is_set() or (ends_with_0307 and reply.done.is_set())):
+                return
+            remaining = min((reply.last_packet if reply.active else start) + wait, limit) - loop.time()
+            if remaining <= 0:
+                self._log.debug("no complete session reply within %.1f s (device may have no records)", wait)
+                return
+            events = [reply.done] if reply.active else [session_received]
+            if ends_with_0307 and not reply.active:
+                events.append(reply.done)
+            waiters = [asyncio.ensure_future(e.wait()) for e in events]
+            try:
+                await asyncio.wait(waiters, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for waiter in waiters:
+                    waiter.cancel()
 
     async def _paginate_sessions(
         self,

@@ -1,6 +1,6 @@
 """Length-prefixed *B# records of APK handler g/v0 (OCLEANY3XB, issue #233) and the 0202 guard.
 
-The record layout comes from APK 4.0.8 (w/b.java:151-215, androidx/fragment/app/q.java:566);
+The record layout comes from APK 4.0.8 (w/b.java:151-215, androidx/fragment/app/q.java:542);
 only the empty reply is taken from a device log.
 """
 
@@ -33,6 +33,8 @@ from tests.fake_brush.harness import make_known_coordinator, run_fake_poll
 from tests.fake_brush.profiles import PROFILES
 
 HW_0010 = "HH\x00\x10\x00\x01"
+# logged on an X Pro 20 (issue #37): count 0, length 0, then the newest session behind its own length
+INLINE_REPLY_37 = bytes.fromhex("03072a422300000000003f1a030a0a38040300b4")
 EMPTY_REPLY_233 = bytes.fromhex("03072a4223000000004f4303782c28034800021a")
 START = datetime.now().replace(microsecond=0) - timedelta(hours=3)
 ZONES = (20, 5, 4, 0, 18, 17, 16, 15)
@@ -41,7 +43,7 @@ ZONES = (20, 5, 4, 0, 18, 17, 16, 15)
 def v0_record(when: datetime = START, profile_len: int = 24, areas=ZONES, score: int = 88) -> bytes:
     body = bytes([when.year - 2000, when.month, when.day, when.hour, when.minute, when.second, 73])
     body += (150).to_bytes(2, "big") + (120).to_bytes(2, "big")
-    body += bytes([10, 60, 20, 8, 2]) + b"\x00" + b"\x08"  # pressureRatio, unused, time zone
+    body += bytes([10, 60, 20, 8, 2, 0, 0])  # pressureRatio, unused, no time zone
     body += bytes(areas) + bytes([score, 1, 0, 3]) + bytes(range(profile_len))
     return (len(body) + 2).to_bytes(2, "big") + body
 
@@ -90,6 +92,11 @@ def x_reply(records: list[bytes]) -> list[bytes]:
         ("OCLEANY3XB", HW_0010, True),
         ("OCLEANY3XB", None, True),
         ("whatever", "HH\x00\x0c\x00\x01", True),
+        ("whatever", "HH\x00\x05\x00\x01", True),
+        ("whatever", "HH\x00\x07\x00\x01", True),
+        ("OCLEANX20", None, True),
+        ("OCLEANY3XB", "HH\x00\x00\x00\x00", True),  # 0000 is no code
+        ("OCLEANY3D2", HW_0010, False),  # the app ignores this model's code
         ("OCLEANY3XB", "HH\x00\x0b\x00\x01", False),  # the hardware code wins
         ("OCLEANY3X", "HH\x00\x0b\x00\x01", False),
         ("OCLEANY3M", "Rev.D", False),
@@ -110,6 +117,9 @@ def test_splitting_stops_at_bad_or_incomplete_record():
 
 def test_undated_record():
     assert is_undated_record(bytes(42))
+    assert is_undated_record(bytes.fromhex("0000010d1f1e") + bytes(36))  # issue #155: the day counts on
+    assert is_undated_record(bytes([0]) + x_record()[1:])  # year 0 in a stream with years
+    assert not is_undated_record(bytes([0]) + x_record()[1:], year_optional=True)
     assert not is_undated_record(x_record())
     assert is_undated_record(b"\xff" * 40, unix_time=True)
     assert is_undated_record(bytes(40), unix_time=True)
@@ -153,14 +163,31 @@ async def test_empty_reply_from_issue_233():
     r = await poll(b)
     assert r.imported == []
     assert r.data[DATA_STORED_SESSIONS] == 0
+    assert r.data.get(DATA_LAST_BRUSH_TIME) is None
     assert not b.cleared
+
+
+async def test_count_zero_reply_with_the_newest_session():
+    b = RawReplyBrush([INLINE_REPLY_37])
+    r = await poll(b)
+    assert [s[DATA_LAST_BRUSH_TIME] for s in r.imported] == [int(datetime(2026, 3, 10, 10, 56, 4).timestamp())]
+    assert not b.cleared
+
+
+async def test_hardware_code_with_a_whitespace_byte():
+    """0x0C counts as whitespace; stripping it lost the code of the X Pro 20 (issue #37)."""
+    b = RawReplyBrush(reply([v0_record()]), model="OCLEANX20", hw="HH\x00\x0c\x00\x00")
+    r = await poll(b)
+    assert len(r.imported) == 1
+    assert b.cleared
 
 
 @pytest.mark.parametrize("count", [1, 2])
 async def test_unknown_layout_is_not_deleted(count):
     """Records this version cannot read used to be deleted without an import."""
     b = RawReplyBrush(reply([v0_record()] * count), model="OCLEANY3M", hw="Rev.D")
-    await poll(b)
+    r = await poll(b)
+    assert int(START.timestamp()) not in [s[DATA_LAST_BRUSH_TIME] for s in r.imported]
     assert not b.cleared
 
 
@@ -174,7 +201,7 @@ async def test_one_unreadable_record_keeps_the_store():
 
 
 async def test_undated_record_does_not_block_the_deletion():
-    undated = bytes(3) + x_record()[3:]
+    undated = bytes([0, 0, 1]) + x_record()[3:]
     b = RawReplyBrush(x_reply([x_record(), undated]), model="OCLEANY3M", hw="Rev.D")
     r = await poll(b)
     assert len(r.imported) == 1

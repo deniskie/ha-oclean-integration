@@ -98,6 +98,14 @@ def _load_recorder_api():
         return None
 
 
+class StatisticsImportError(Exception):
+    """The recorder rejected rows. *new_ts*: newest session of the failed import."""
+
+    def __init__(self, message: str, new_ts: int) -> None:
+        super().__init__(message)
+        self.new_ts = new_ts
+
+
 async def import_new_sessions(
     hass: HomeAssistant,
     mac_slug: str,
@@ -112,7 +120,10 @@ async def import_new_sessions(
     timestamps in HA energy/statistics graphs.
 
     Returns the updated last_session_ts (unchanged when no new sessions exist).
+    Raises StatisticsImportError after trying every statistic when the recorder
+    rejected any of them, so the caller does not delete the sessions on the brush.
     """
+    errors: list[str] = []
     new_sessions = [s for s in sessions if s.get("last_brush_time", 0) > last_session_ts]
     if not new_sessions:
         _LOGGER.debug("Oclean no new sessions to import into statistics")
@@ -160,12 +171,7 @@ async def import_new_sessions(
         try:
             async_add_external_statistics(hass, metadata, stat_rows)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning(
-                "Oclean statistics import failed for '%s_%s': %s – skipping",
-                mac_slug,
-                stat_suffix,
-                err,
-            )
+            errors.append(f"{stat_suffix}: {err!r}")
             continue
         _LOGGER.debug(
             "Oclean imported %d row(s) for statistic '%s:%s_%s'",
@@ -201,11 +207,7 @@ async def import_new_sessions(
         try:
             async_add_external_statistics(hass, metadata, stat_rows)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning(
-                "Oclean statistics import failed for area '%s': %s – skipping",
-                zone_name,
-                err,
-            )
+            errors.append(f"area {zone_name}: {err!r}")
             continue
         _LOGGER.debug(
             "Oclean imported %d row(s) for area statistic '%s:%s_area_%s'",
@@ -216,4 +218,7 @@ async def import_new_sessions(
         )
 
     max_ts = max(s.get("last_brush_time", 0) for s in new_sessions)
-    return max_ts if max_ts > last_session_ts else last_session_ts
+    new_ts = max(max_ts, last_session_ts)
+    if errors:
+        raise StatisticsImportError("; ".join(errors), new_ts)
+    return new_ts

@@ -245,8 +245,15 @@ def _arc(r: float, a0: float, a1: float) -> str:
     return f"M{x0:.1f} {y0:.1f}A{r} {r} 0 {large} 1 {x1:.1f} {y1:.1f}"
 
 
-def zone_seconds(areas: dict[str, int] | None, duration_s: int | None) -> dict[str, float] | None:
-    """Normalise raw zone values to seconds: ``raw / sum * duration`` (app formula)."""
+def zone_seconds(
+    areas: dict[str, int] | None, duration_s: int | None, raw_seconds: bool = False
+) -> dict[str, float] | None:
+    """Zone values in seconds: ``raw / sum * duration`` (app formula).
+
+    *raw_seconds*: the brush already reports seconds (``protocol.coverage_rule``).
+    """
+    if areas and raw_seconds:
+        return {z: float(max(0, int(areas.get(z, 0)))) for z in TOOTH_AREA_NAMES}
     if not areas or not duration_s or duration_s <= 0:
         return None
     total = sum(max(0, int(areas.get(z, 0))) for z in TOOTH_AREA_NAMES)
@@ -260,8 +267,9 @@ def render_ring(
     seconds: dict[str, float] | None = None,
     duration_s: int | None = None,
     quadrants: dict[str, float] | None = None,
+    threshold_s: int = AREA_COVERAGE_NORM_THRESHOLD,
 ) -> str:
-    """Render the zone-ring diagram.
+    """Render the zone-ring diagram; *threshold_s* places the coverage tick.
 
     Without *seconds* every brushed zone fills its whole segment (level colour only).
     *quadrants* (Oclean One): one seconds label per quadrant, and the centre counts quadrants.
@@ -291,7 +299,7 @@ def render_ring(
                 )
             if seconds is not None:
                 # Tick at the coverage threshold.
-                t = (s1 - s0) * AREA_COVERAGE_NORM_THRESHOLD / RING_TARGET_S
+                t = (s1 - s0) * threshold_s / RING_TARGET_S
                 tick = s0 + t if grows_clockwise else s1 - t
                 x0, y0 = _polar(r + band / 2, tick)
                 x1, y1 = _polar(r - band / 2, tick)
@@ -335,8 +343,11 @@ def render_coverage_svg(
     areas: dict[str, int] | None = None,
     duration_s: int | None = None,
     quadrants: dict[str, float] | None = None,
+    threshold_s: int = AREA_COVERAGE_NORM_THRESHOLD,
+    raw_seconds: bool = False,
 ) -> str:
     """Render the coverage diagram in *style* (``arch`` default, ``ring``)."""
     if style == DIAGRAM_STYLE_RING:
-        return render_ring(levels, zone_seconds(areas, duration_s), duration_s, quadrants)
+        seconds = zone_seconds(areas, duration_s, raw_seconds)
+        return render_ring(levels, seconds, duration_s, quadrants, threshold_s)
     return render_arch(levels, quadrants)

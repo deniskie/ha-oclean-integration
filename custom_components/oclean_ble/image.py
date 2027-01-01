@@ -18,11 +18,13 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import (
     CONF_DEVICE_NAME,
     CONF_MAC_ADDRESS,
+    DATA_HW_REVISION,
     DATA_LAST_BRUSH_AREAS,
     DATA_LAST_BRUSH_DURATION,
     DATA_LAST_BRUSH_QUADRANTS,
     DATA_LAST_BRUSH_TIME,
     DATA_LAST_BRUSH_ZONE_LEVELS,
+    DATA_MODEL_ID,
     DIAGRAM_STYLE_ARCH,
     DIAGRAM_STYLE_RING,
     DOMAIN,
@@ -30,6 +32,7 @@ from .const import (
 from .coordinator import OcleanCoordinator
 from .diagram import render_coverage_svg
 from .entity import OcleanEntity
+from .protocol import coverage_rule
 
 
 async def async_setup_entry(
@@ -101,12 +104,18 @@ class OcleanCoverageImage(OcleanEntity, ImageEntity):
         areas = data.get(DATA_LAST_BRUSH_AREAS) if data is not None else None
         duration = data.get(DATA_LAST_BRUSH_DURATION) if data is not None else None
         quadrants = data.get(DATA_LAST_BRUSH_QUADRANTS) if data is not None else None
+        threshold_s, raw_seconds = coverage_rule(
+            data.get(DATA_MODEL_ID) if data is not None else None,
+            data.get(DATA_HW_REVISION) if data is not None else None,
+        )
         svg = render_coverage_svg(
             self._style,
             self._levels(),
             areas if isinstance(areas, dict) else None,
             duration if isinstance(duration, int) else None,
             quadrants if isinstance(quadrants, dict) else None,
+            threshold_s,
+            raw_seconds,
         )
         return svg.encode()
 

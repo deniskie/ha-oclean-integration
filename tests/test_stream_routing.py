@@ -99,8 +99,8 @@ def test_y3p_family_slices_fixed_records():
     assert allows_short_records(None) is True
     # A full record with 0xFF in the middle followed by a record start must not
     # be cut by the short-record heuristic on g/e devices.
-    # 0xFF from byte 17 to 29, then a power byte that looks like a year (0x1A).
-    rec = bytes(_REC_A[:17]) + b"\xff" * 13 + b"\x1a" + bytes(_REC_A[31:])
+    # 0xFF from byte 17 to 23, then a zone byte that looks like a year (0x1A).
+    rec = bytes(_REC_A[:17]) + b"\xff" * 7 + b"\x1a" + bytes(_REC_A[25:])
     assert split_t1_records(rec + _REC_B)[0] != rec  # the heuristic would cut it
     buf = rec + _REC_B
     assert split_t1_records(buf, allow_short=False) == [rec, _REC_B]

@@ -8,7 +8,7 @@ import json
 import logging
 import struct
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from .const import (
@@ -44,6 +44,7 @@ from .const import (
     DATA_LAST_BRUSH_ZONE_LEVELS,
     DATA_OVER_PRESSURE,
     DATA_RAISE_WAKE,
+    DATA_SESSION_LOCAL_TS,
     DATA_WAKE_UP_MODE,
     ONE_QUADRANTS,
     RESP_BRUSH_AREAS_T1,
@@ -271,9 +272,9 @@ def _apply_m18f_metrics(
 
 #: A run of at least this many 0xFF bytes terminates a *B# record (padding).
 _T1_PAD_RUN = 7
-#: Minimum data bytes before the padding in a short record:
-#: date (0-5) + pNum (6) + scheduled (7-8) + real duration (9-10).
-_T1_SHORT_RECORD_MIN_DATA = 11
+#: Data bytes before the padding in a short record (date, pNum, durations, pressureRatio, 1 unused).
+_T1_SHORT_RECORD_DATA = 17
+_T1_SHORT_RECORD_SIZE = _T1_SHORT_RECORD_DATA + _T1_PAD_RUN
 
 
 def _short_record_len(chunk: bytes) -> int | None:
@@ -283,20 +284,20 @@ def _short_record_len(chunk: bytes) -> int | None:
     35-41). Some sessions are stored as a short record (issue #154): 17 data
     bytes + 7× 0xFF = 24 bytes. A short record is recognised by a padding run
     that ends *before* byte 42 and is followed by a plausible year byte, i.e.
-    the start of the next record.
+    the start of the next record. Only the known length counts: a full record
+    that lost a packet also has its padding too early (22 bytes), and accepting
+    it would hide the gap.
     """
-    pad = b"\xff" * _T1_PAD_RUN
-    start = chunk.find(pad, _T1_SHORT_RECORD_MIN_DATA)
-    if start < 0:
+    if chunk[_T1_SHORT_RECORD_DATA:_T1_SHORT_RECORD_SIZE] != b"\xff" * _T1_PAD_RUN:
         return None
-    end = start + _T1_PAD_RUN
-    while end < len(chunk) and chunk[end] == 0xFF:
-        end += 1
-    if end >= T1_C3352G_RECORD_SIZE:
-        return None  # padding reaches the end of a full record
-    if end < len(chunk) and chunk[end] + _YEAR_2000 < _MIN_YEAR:
+    tail = chunk[_T1_SHORT_RECORD_SIZE:]
+    if not tail.strip(b"\xff"):
+        # Padding up to the end: a full record without gesture data, or the last
+        # short record with filler behind it.
+        return None if len(chunk) >= T1_C3352G_RECORD_SIZE else _T1_SHORT_RECORD_SIZE
+    if tail[0] == 0xFF or tail[0] + _YEAR_2000 < _MIN_YEAR:
         return None  # next byte is no record start – keep the fixed layout
-    return end
+    return _T1_SHORT_RECORD_SIZE
 
 
 def split_t1_records(buf: bytes, allow_short: bool = True, record_size: int = T1_C3352G_RECORD_SIZE) -> list[bytes]:
@@ -316,7 +317,13 @@ def split_t1_records(buf: bytes, allow_short: bool = True, record_size: int = T1
     *record_size* is the fixed record length (40 for the Oclean SE); the
     short-record heuristic only applies to the 42-byte layout.
     """
-    records: list[bytes] = []
+    return [record for record, _end in iter_t1_records(buf, allow_short, record_size)]
+
+
+def iter_t1_records(
+    buf: bytes, allow_short: bool = True, record_size: int = T1_C3352G_RECORD_SIZE
+) -> Iterator[tuple[bytes, int]]:
+    """Yield ``(record, end offset in buf)``, see :func:`split_t1_records`."""
     pos = 0
     if record_size != T1_C3352G_RECORD_SIZE:
         allow_short = False
@@ -324,14 +331,13 @@ def split_t1_records(buf: bytes, allow_short: bool = True, record_size: int = T1
         chunk = buf[pos : pos + record_size]
         short_len = _short_record_len(chunk) if allow_short else None
         if short_len is not None:
-            records.append(chunk[:short_len] + b"\xff" * (T1_C3352G_RECORD_SIZE - short_len))
             pos += short_len
+            yield chunk[:short_len] + b"\xff" * (T1_C3352G_RECORD_SIZE - short_len), pos
         elif len(chunk) == record_size:
-            records.append(chunk)
             pos += record_size
+            yield chunk, pos
         else:
-            break
-    return records
+            return
 
 
 #: Length-prefixed record (APK g/v0) without its variable pressureProfile tail.
@@ -341,7 +347,7 @@ _LENGTH_PREFIXED_MIN_SIZE = 32
 def split_length_prefixed_records(buf: bytes) -> list[bytes]:
     """Split a g/v0 session stream and rearrange each record into the 42-byte layout.
 
-    Record layout (APK 4.0.8 androidx/fragment/app/q.java:566 ``H``; not yet
+    Record layout (APK 4.0.8 androidx/fragment/app/q.java:542 ``H``; not yet
     confirmed from a device log, issue #233):
 
       bytes 0-1:   record length BE, including these two bytes
@@ -356,7 +362,11 @@ def split_length_prefixed_records(buf: bytes) -> list[bytes]:
     the device does not send are 0xFF. Splitting stops at an incomplete record
     or an impossible length, so fewer records than announced are returned.
     """
-    records: list[bytes] = []
+    return [record for record, _end in iter_length_prefixed_records(buf)]
+
+
+def iter_length_prefixed_records(buf: bytes) -> Iterator[tuple[bytes, int]]:
+    """Yield ``(record, end offset in buf)``, see :func:`split_length_prefixed_records`."""
     pos = 0
     while pos + 2 <= len(buf):
         size = int.from_bytes(buf[pos : pos + 2], "big")
@@ -367,21 +377,100 @@ def split_length_prefixed_records(buf: bytes) -> list[bytes]:
         record[0:18] = raw[2:20]
         record[23:31] = raw[20:28]
         record[33] = raw[28]
-        records.append(bytes(record))
         pos += size
-    return records
+        yield bytes(record), pos
 
 
-def is_undated_record(record: bytes, unix_time: bool = False) -> bool:
+def is_undated_record(record: bytes, unix_time: bool = False, year_optional: bool = False) -> bool:
     """True for a record the brush stored without a valid clock.
 
     Such a session can never be imported, in contrast to a record this version
-    fails to read. *unix_time*: 40-byte records of the Oclean SE / One.
+    fails to read. The brush keeps counting hours and days without a clock, so
+    only month 0 or year 0 marks the record (issue #155: ``00 00 01 0d 1f 1e``).
+    *unix_time*: 40-byte records of the Oclean SE / One. *year_optional*: stream
+    layout without a year (``parse_y3p_stream_record``), where year 0 is normal.
     """
     if not unix_time:
-        return record[1:3] == bytes(2)
+        return record[1] == 0 or (record[0] == 0 and not year_optional)
     timestamp_s = int.from_bytes(record[0:4], "big")
     return timestamp_s == 0xFFFFFFFF or datetime.datetime.fromtimestamp(timestamp_s, datetime.UTC).year < _SE_MIN_YEAR
+
+
+def starts_with_dated_record(data: bytes, unix_time: bool = False) -> bool:
+    """True when *data* starts with a plausible record date (any layout without length prefix).
+
+    Shows that the record before *data* ended where it should: after a lost
+    packet the next record start is somewhere else. *unix_time*: see
+    :func:`is_undated_record`.
+    """
+    if unix_time:
+        if len(data) < 4:
+            return False
+        timestamp_s = int.from_bytes(data[:4], "big")
+        return timestamp_s <= time.time() + 86400 and not is_undated_record(data, unix_time=True)
+    if len(data) < 6:
+        return False
+    year, month, day, hour, minute, second = data[:6]
+    if year != 0 and not _MIN_YEAR <= year + _YEAR_2000 <= datetime.datetime.now().year + 1:
+        return False
+    try:
+        # 2000 (leap year) stands in for the year missing in the OCLEANY3P stream layout.
+        datetime.datetime(year + _YEAR_2000, month, day, hour, minute, second)
+    except ValueError:
+        return False
+    return True
+
+
+#: Oclean GMT offset table in minutes (1-based index, APK DateUtils.java:18). The brush
+#: gets the index with the 0201 calibration and stamps it into every record.
+TZ_OFFSETS_MIN: tuple[int, ...] = (
+    *(-720, -660, -600, -540, -480, -420, -360, -300, -240, -210, -180, -120, -60),
+    *(0, 60, 120, 180, 210, 240, 270, 300, 330, 345, 360, 390, 420, 480, 540, 570, 600, 660, 720, 780),
+)
+#: The app sends this index (GMT+8) when the phone's zone is not in the table
+#: (DateUtils.java:142-154), so it says nothing about the clock.
+_TZ_INDEX_UNKNOWN = 27
+
+
+def oclean_tz_index(offset_minutes: int) -> int:
+    """Return the 1-based Oclean timezone index closest to *offset_minutes*."""
+    return min(range(len(TZ_OFFSETS_MIN)), key=lambda i: abs(TZ_OFFSETS_MIN[i] - offset_minutes)) + 1
+
+
+def _record_timestamp(device_dt: datetime.datetime, tz_index: int) -> int:
+    """Unix time of a 42-byte record: local date plus the time zone index stored with it (byte 17).
+
+    The app uses the same index (``androidx/fragment/app/q.java:377``). Without a
+    usable one, or when it is the index the calibration sends for Home Assistant's
+    zone on that date (rounded for zones missing in the table, e.g. UTC+10:30), the
+    date is read in Home Assistant's zone.
+    """
+    offset = device_dt.astimezone().utcoffset()
+    local_index = oclean_tz_index(int(offset.total_seconds() // 60) if offset is not None else 0)
+    if tz_index not in (_TZ_INDEX_UNKNOWN, local_index) and 1 <= tz_index <= len(TZ_OFFSETS_MIN):
+        return calendar.timegm(device_dt.timetuple()) - TZ_OFFSETS_MIN[tz_index - 1] * 60
+    return local_timestamp(device_dt)
+
+
+def local_timestamp(device_dt: datetime.datetime) -> int:
+    """Unix time of a date without a time zone, read in Home Assistant's own zone."""
+    return int(time.mktime(device_dt.timetuple()))
+
+
+def _record_time(device_dt: datetime.datetime, tz_index: int) -> dict[str, Any]:
+    """Session time of a 42-byte record.
+
+    When the record's zone is not Home Assistant's, the time read in the local
+    zone is added: older versions stored that one, and the 13-byte inline form
+    of the same record has no zone, so the coordinator needs it to recognise
+    the session.
+    """
+    timestamp_s = _record_timestamp(device_dt, tz_index)
+    local = local_timestamp(device_dt)
+    result: dict[str, Any] = {DATA_LAST_BRUSH_TIME: timestamp_s}
+    if local != timestamp_s:
+        result[DATA_SESSION_LOCAL_TS] = local
+    return result
 
 
 def _device_datetime(
@@ -691,12 +780,11 @@ def _parse_m18f_record(record: bytes) -> dict[str, Any]:
 
     try:
         device_dt = _device_datetime(record[0], record[1], record[2], record[3], record[4], record[5])
-        timestamp_s = int(time.mktime(device_dt.timetuple()))
-
         result: dict[str, Any] = {
-            DATA_LAST_BRUSH_TIME: timestamp_s,
+            **_record_time(device_dt, record[17]),
             DATA_LAST_BRUSH_PNUM: int(record[6]),
         }
+        timestamp_s = result[DATA_LAST_BRUSH_TIME]
 
         # bytes 7-8 = scheduled programme length, bytes 9-10 = real brushed time
         scheduled_s = (record[7] << 8) | record[8]
@@ -785,7 +873,7 @@ def parse_t1_c3385w0_record(
       bytes 9-10: validDuration BE (REAL brushed seconds -> sensor) ✓ verified 2026-07-03
       bytes 11-15: pressureRatio[0..4] (5 pressure buckets) ✓ NOT tooth-zone areas
       byte 16:   discarded by APK (not an area byte)       ✓ APK L1620 result not assigned
-      byte 17:   timezone index → getTimeZoneString()      ✓ APK L1638+L1812 (not stored)
+      byte 17:   timezone index → getTimeZoneString()      ✓ APK L1638+L1812, see _record_timestamp
       bytes 23-30: gestureArray[0..7] (8 per-zone values)   ✓ APK m18f = getTime12()
                    the per-zone tooth-area source (raw values; see coverage note)
       byte 30:   gestureCode (2-bit value at a.b.a(·, 2))  ✓ APK-confirmed
@@ -827,8 +915,8 @@ def parse_t1_c3385w0_record(
 
         device_dt = datetime.datetime(year, month, day, hour, minute, second)
 
-        timestamp_s = int(time.mktime(device_dt.timetuple()))
-        result: dict[str, Any] = {DATA_LAST_BRUSH_TIME: timestamp_s}
+        result: dict[str, Any] = _record_time(device_dt, record[17])
+        timestamp_s = result[DATA_LAST_BRUSH_TIME]
 
         result[DATA_LAST_BRUSH_PNUM] = int(record[6])
 
@@ -1007,11 +1095,11 @@ def parse_a1_record(
         _LOGGER.debug("Oclean A1 record: invalid date (%s), raw: %s", err, raw_hex)
         return {}
 
-    timestamp_s = int(time.mktime(device_dt.timetuple()))
     result: dict[str, Any] = {
-        DATA_LAST_BRUSH_TIME: timestamp_s,
+        **_record_time(device_dt, record[17]),
         DATA_LAST_BRUSH_PNUM: int(record[6]),
     }
+    timestamp_s = result[DATA_LAST_BRUSH_TIME]
     scheduled_s = (record[7] << 8) | record[8]
     real_s = _real_duration_s(scheduled_s, (record[9] << 8) | record[10])
     if real_s is not None:
@@ -1240,7 +1328,7 @@ def parse_t1_c3352g_record(
       bytes 9-10: validDuration BE              ✓
       bytes 11-15: pressureRatio[0..4]          ✓ (5 pressure-bucket counts)
       byte 16:   unused                         ✓
-      byte 17:   timezone index                 ✓ (discarded)
+      byte 17:   timezone index                 ✓ see _record_timestamp
       bytes 18-22: reserved
       bytes 23-30: gestureArray[0..7]           ✓ (8 values, padded to 12)
       byte 30:   also contains gestureCode      ✓ (2-bit at position 2)
@@ -1281,8 +1369,8 @@ def parse_t1_c3352g_record(
 
         device_dt = datetime.datetime(year, month, day, hour, minute, second)
 
-        timestamp_s = int(time.mktime(device_dt.timetuple()))
-        result: dict[str, Any] = {DATA_LAST_BRUSH_TIME: timestamp_s}
+        result: dict[str, Any] = _record_time(device_dt, record[17])
+        timestamp_s = result[DATA_LAST_BRUSH_TIME]
 
         # pNum at byte 6 (uncertain offset – positional from C3385w0)
         result[DATA_LAST_BRUSH_PNUM] = int(record[6])
@@ -1307,19 +1395,19 @@ def parse_t1_c3352g_record(
 
         _LOGGER.debug("Oclean C3352g record point=%d (raw byte 34, APK: not used)", record[34])
         _LOGGER.debug(
-            "Oclean C3352g record research: gestureCode=%d gestureArray=%s powerArray=%s",
-            result[DATA_LAST_BRUSH_GESTURE_CODE],
-            result[DATA_LAST_BRUSH_GESTURE_ARRAY],
-            result[DATA_LAST_BRUSH_POWER_ARRAY],
+            "Oclean C3352g record research: gestureCode=%s gestureArray=%s powerArray=%s",
+            result.get(DATA_LAST_BRUSH_GESTURE_CODE, "n/a"),
+            result.get(DATA_LAST_BRUSH_GESTURE_ARRAY, "n/a"),
+            result.get(DATA_LAST_BRUSH_POWER_ARRAY, "n/a"),
         )
 
         _LOGGER.debug(
-            "Oclean C3352g record parsed: ts=%d pNum=%d duration=%s score=%s gestureCode=%d (raw: %s)",
+            "Oclean C3352g record parsed: ts=%d pNum=%d duration=%s score=%s gestureCode=%s (raw: %s)",
             timestamp_s,
             result[DATA_LAST_BRUSH_PNUM],
             result.get(DATA_LAST_BRUSH_DURATION, "n/a"),
             result.get(DATA_LAST_BRUSH_SCORE, "n/a"),
-            result[DATA_LAST_BRUSH_GESTURE_CODE],
+            result.get(DATA_LAST_BRUSH_GESTURE_CODE, "n/a"),
             record[:T1_C3352G_RECORD_SIZE].hex(),
         )
         return result
@@ -1384,8 +1472,8 @@ def parse_y3p_stream_record(
             year -= 1
             device_dt = datetime.datetime(year, month, day, hour, minute, second)
 
-        timestamp_s = int(time.mktime(device_dt.timetuple()))
-        result: dict[str, Any] = {DATA_LAST_BRUSH_TIME: timestamp_s}
+        result: dict[str, Any] = _record_time(device_dt, record[17])
+        timestamp_s = result[DATA_LAST_BRUSH_TIME]
 
         # bytes 7-8 = scheduled programme length, bytes 9-10 = real brushed time
         scheduled_s = (record[7] << 8) | record[8]
@@ -1406,18 +1494,18 @@ def parse_y3p_stream_record(
 
         _LOGGER.debug("Oclean Y3P stream record point=%d (raw byte 34, APK: not used)", record[34])
         _LOGGER.debug(
-            "Oclean Y3P stream record research: gestureCode=%d gestureArray=%s powerArray=%s",
-            result[DATA_LAST_BRUSH_GESTURE_CODE],
-            result[DATA_LAST_BRUSH_GESTURE_ARRAY],
-            result[DATA_LAST_BRUSH_POWER_ARRAY],
+            "Oclean Y3P stream record research: gestureCode=%s gestureArray=%s powerArray=%s",
+            result.get(DATA_LAST_BRUSH_GESTURE_CODE, "n/a"),
+            result.get(DATA_LAST_BRUSH_GESTURE_ARRAY, "n/a"),
+            result.get(DATA_LAST_BRUSH_POWER_ARRAY, "n/a"),
         )
 
         _LOGGER.debug(
-            "Oclean Y3P stream record: ts=%d duration=%s score=%s gestureCode=%d (raw: %s)",
+            "Oclean Y3P stream record: ts=%d duration=%s score=%s gestureCode=%s (raw: %s)",
             timestamp_s,
             result.get(DATA_LAST_BRUSH_DURATION, "n/a"),
             result.get(DATA_LAST_BRUSH_SCORE, "n/a"),
-            result[DATA_LAST_BRUSH_GESTURE_CODE],
+            result.get(DATA_LAST_BRUSH_GESTURE_CODE, "n/a"),
             record[:T1_C3352G_RECORD_SIZE].hex(),
         )
         return result
