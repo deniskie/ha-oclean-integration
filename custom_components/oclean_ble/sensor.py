@@ -45,6 +45,7 @@ from .const import (
     DATA_LAST_BRUSH_PRESSURE,
     DATA_LAST_BRUSH_PRESSURE_CODE,
     DATA_LAST_BRUSH_PRESSURE_RATIO,
+    DATA_LAST_BRUSH_QUADRANTS,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
     DATA_LAST_BRUSH_ZONE_LEVELS,
@@ -259,9 +260,7 @@ async def async_setup_entry(
     device_name = entry.data.get(CONF_DEVICE_NAME, "Oclean")
 
     entities: list[Any] = [
-        (OcleanBatterySensor if description.key == DATA_BATTERY else OcleanSensor)(
-            coordinator, description, mac, device_name
-        )
+        _SENSOR_CLASSES.get(description.key, OcleanSensor)(coordinator, description, mac, device_name)
         for description in SENSOR_DESCRIPTIONS
     ]
     entities.append(OcleanBrushAreasSensor(coordinator, mac, device_name))
@@ -344,6 +343,23 @@ class OcleanBatterySensor(OcleanSensor):
             return {"last_updated": datetime.fromtimestamp(int(ts)).astimezone().isoformat()}
         except (ValueError, TypeError, OSError):
             return None
+
+
+class OcleanCoverageSensor(OcleanSensor):
+    """Coverage sensor; on the Oclean One it also exposes the seconds per quadrant."""
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        data = self.coordinator.data
+        quadrants = data.get(DATA_LAST_BRUSH_QUADRANTS) if data is not None else None
+        return {"quadrant_seconds": quadrants} if isinstance(quadrants, dict) else None
+
+
+#: Described sensors that add attributes; every other key uses OcleanSensor.
+_SENSOR_CLASSES: dict[str, type[OcleanSensor]] = {
+    DATA_BATTERY: OcleanBatterySensor,
+    DATA_LAST_BRUSH_COVERAGE: OcleanCoverageSensor,
+}
 
 
 class OcleanBrushAreasSensor(OcleanEntity, SensorEntity):

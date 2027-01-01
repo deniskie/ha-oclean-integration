@@ -20,6 +20,7 @@ from .const import (
     CONF_MAC_ADDRESS,
     DATA_LAST_BRUSH_AREAS,
     DATA_LAST_BRUSH_DURATION,
+    DATA_LAST_BRUSH_QUADRANTS,
     DATA_LAST_BRUSH_TIME,
     DATA_LAST_BRUSH_ZONE_LEVELS,
     DIAGRAM_STYLE_ARCH,
@@ -99,11 +100,13 @@ class OcleanCoverageImage(OcleanEntity, ImageEntity):
         data = self.coordinator.data
         areas = data.get(DATA_LAST_BRUSH_AREAS) if data is not None else None
         duration = data.get(DATA_LAST_BRUSH_DURATION) if data is not None else None
+        quadrants = data.get(DATA_LAST_BRUSH_QUADRANTS) if data is not None else None
         svg = render_coverage_svg(
             self._style,
             self._levels(),
             areas if isinstance(areas, dict) else None,
             duration if isinstance(duration, int) else None,
+            quadrants if isinstance(quadrants, dict) else None,
         )
         return svg.encode()
 

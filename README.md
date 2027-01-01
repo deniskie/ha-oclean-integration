@@ -90,7 +90,7 @@ Entity IDs follow `<platform>.<device_name>_<suffix>`; `<device_name>` is the na
 | Score | `_score` | Brushing score of the last session (0–100) | – | ✅ |
 | Duration | `_duration` | **Actual** brushing time of the last session; the programme length is in the `scheduled_duration_s` attribute | min | ✅ |
 | Last Scheme | `_last_scheme` | Programme used (e.g. "Clean", "Sensitive"); raw number if unknown | – | ✅ |
-| Coverage | `_coverage` | Share of the 8 tooth zones brushed long enough (see [Coverage](#coverage)) | % | ✅ |
+| Coverage | `_coverage` | Share of the 8 tooth zones brushed long enough (see [Coverage](#coverage)). Oclean One: seconds per quadrant in the `quadrant_seconds` attribute | % | ✅ |
 | Duration Rating | `_duration_rating` | **Today's** total brushing time against the recommended 240 s per day, capped at 100 %; resets at midnight (same as the app's daily report) | % | ⚠️ |
 | Cleaned Zones | `_cleaned_zones` | Number of zones (0–8) brushed; per-zone values as attributes, plus `zone_levels` (`covered` / `too_short` / `not_brushed`, as in the coverage images) | – | ⚠️ |
 | Zone \<name\> | `_zone_<name>` | One sensor per zone (`upper_left_out`, `upper_left_in`, `lower_left_out`, `lower_left_in`, `upper_right_out`, `upper_right_in`, `lower_right_out`, `lower_right_in`); 0 = not brushed | – | ⚠️ |

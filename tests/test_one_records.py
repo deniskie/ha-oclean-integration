@@ -13,6 +13,9 @@ the TYPE1 ``0201`` calibration, so the One gets no SE calibration.
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import MagicMock
+
+from homeassistant.components.sensor import SensorEntityDescription
 
 from custom_components.oclean_ble.const import (
     DATA_LAST_BRUSH_AREAS,
@@ -21,6 +24,7 @@ from custom_components.oclean_ble.const import (
     DATA_LAST_BRUSH_DURATION_SCHEDULED,
     DATA_LAST_BRUSH_PNUM,
     DATA_LAST_BRUSH_PRESSURE_RATIO,
+    DATA_LAST_BRUSH_QUADRANTS,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
     DATA_LAST_BRUSH_ZONE_LEVELS,
@@ -32,7 +36,9 @@ from custom_components.oclean_ble.const import (
     ZONE_LEVEL_NONE,
     ZONE_LEVEL_SHORT,
 )
+from custom_components.oclean_ble.coordinator import _PERSISTENT_KEYS, _SESSION_SNAPSHOT_KEYS
 from custom_components.oclean_ble.diagram import render_coverage_svg
+from custom_components.oclean_ble.models import OcleanDeviceData
 from custom_components.oclean_ble.parser import (
     SE_RECORD_SIZE,
     a1_local_score,
@@ -53,6 +59,7 @@ from custom_components.oclean_ble.protocol import (
 )
 from custom_components.oclean_ble.reassembly import record_size_for_model, select_t1_parser
 from custom_components.oclean_ble.select import _schemes_for_model
+from custom_components.oclean_ble.sensor import OcleanCoverageSensor
 from tests.test_coordinator import _make_coordinator
 
 # Verbatim fbb90 notifications from the device log, in order.
@@ -249,6 +256,43 @@ def test_diagrams_render_quadrants():
     assert 'class="s1"' in ring
     assert 'class="s2"' in ring
     assert render_coverage_svg("arch", levels).count("<") > 10
+
+
+_UNEVEN_SECONDS = {"upper_left": 12.1, "lower_left": 54.6, "upper_right": 18.2, "lower_right": 34.0}
+
+
+def test_quadrant_seconds():
+    assert parse_one_record(_UNEVEN)[DATA_LAST_BRUSH_QUADRANTS] == _UNEVEN_SECONDS
+    assert DATA_LAST_BRUSH_QUADRANTS not in parse_se_record(_UNEVEN)
+
+
+def test_quadrant_seconds_reach_sensor_and_survive_an_older_poll():
+    coord = _make_coordinator()
+    collected, _ = _feed(coord, _STREAM)
+    assert set(collected[DATA_LAST_BRUSH_QUADRANTS]) == {"upper_left", "lower_left", "upper_right", "lower_right"}
+    assert DATA_LAST_BRUSH_QUADRANTS in _PERSISTENT_KEYS
+    assert DATA_LAST_BRUSH_QUADRANTS in _SESSION_SNAPSHOT_KEYS
+
+    coord = MagicMock()
+    description = SensorEntityDescription(key=DATA_LAST_BRUSH_COVERAGE)
+    sensor = OcleanCoverageSensor(coord, description, "AA:BB:CC:DD:EE:FF", "Oclean")
+    coord.data = OcleanDeviceData.from_dict(parse_one_record(_UNEVEN))
+    assert sensor.extra_state_attributes == {"quadrant_seconds": _UNEVEN_SECONDS}
+    coord.data = OcleanDeviceData()
+    assert sensor.extra_state_attributes is None
+    coord.data = None
+    assert sensor.extra_state_attributes is None
+
+
+def test_diagrams_show_quadrant_seconds():
+    result = parse_one_record(_UNEVEN)
+    levels = result[DATA_LAST_BRUSH_ZONE_LEVELS]
+    for style in (DIAGRAM_STYLE_RING, "arch"):
+        svg = render_coverage_svg(style, levels, None, 119, result[DATA_LAST_BRUSH_QUADRANTS])
+        assert all(f">{label} s</text>" in svg for label in (12, 54, 18, 34))
+        assert " s</text>" not in render_coverage_svg(style, levels, None, 119)
+    ring = render_coverage_svg(DIAGRAM_STYLE_RING, levels, None, 119, result[DATA_LAST_BRUSH_QUADRANTS])
+    assert ">2/4</text>" in ring
 
 
 def test_coordinator_reads_no_se_clock():
