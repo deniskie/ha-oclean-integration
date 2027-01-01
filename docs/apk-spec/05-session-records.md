@@ -349,6 +349,28 @@ no `0202` is sent (2.4; `sources-simple/g/b.java:62-68,154-162`). Not
 observed with the app on such a brush; whether the firmware really sends
 fewer than `count × 42` bytes rests on the #154 log **[empirical]**.
 
+### 4.8 Length-prefixed records, g/v0 (000C, 0010, 0012, 0013, 0014)
+
+Header variant `c()` (§2.1): bytes 7-8 = total data length, data from byte 9.
+Count or length 0 completes the reply; the rest of the packet is stale.
+Record parser: `androidx/fragment/app/q.java:566` `H`. Not yet confirmed from a
+device log (#233, OCLEANY3XB = HH 0010).
+
+| Record byte | Field |
+|---|---|
+| 0-1 | record length, uint16 BE, including these two bytes |
+| 2-7 | year − 2000, month, day, hour, minute, second |
+| 8 | pNum |
+| 9-10 | duration, uint16 BE |
+| 11-12 | validDuration, uint16 BE |
+| 13-17 | pressureRatio |
+| 18 | unused |
+| 19 | time zone |
+| 20-27 | 8 zones, seconds (covered from 5 s, `a2/b.java` `J`) |
+| 28 | score |
+| 29 / 30 / 31 | schemeType / busBrushing / crossNumber |
+| 32… | pressureProfile (length − 32 bytes) |
+
 ## 5. Record JSON → `BrushRecordEntity`
 
 ### 5.1 Dispatch by device type

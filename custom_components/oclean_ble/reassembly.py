@@ -28,6 +28,7 @@ from .parser import (
     parse_t1_c3352g_record,
     parse_t1_c3385w0_record,
     parse_y3p_stream_record,
+    split_length_prefixed_records,
     split_t1_records,
 )
 from .protocol import A1_RECORD_MODELS, has_unix_records, is_se_model
@@ -104,6 +105,7 @@ class T1StreamAssembler:
         self.allow_short = True
         self.parse_fn: RecordParser | None = parse_t1_c3385w0_record
         self.record_size = T1_C3352G_RECORD_SIZE
+        self.length_prefixed = False
 
     def start(
         self,
@@ -122,7 +124,14 @@ class T1StreamAssembler:
         self.src = src
         self.allow_short = allow_short
         self.parse_fn = parse_fn
+        self.length_prefixed = False
         self.in_progress = True
+
+    def start_length_prefixed(self, inline: bytes, count: int, src: str | None) -> None:
+        """Begin a g/v0 stream: *inline* starts with the total data length (APK ``w/b.c()``)."""
+        self.start(inline[2:], count, src, False, parse_t1_c3385w0_record)
+        self.expected = int.from_bytes(inline[:2], "big")
+        self.length_prefixed = True
 
     def owns(self, src: str | None) -> bool:
         """Return True when a packet from *src* is continuation data of the active stream."""
@@ -139,14 +148,19 @@ class T1StreamAssembler:
 
     def records(self) -> list[bytes]:
         """Complete records in the buffer; an incomplete trailing fragment is dropped."""
+        if self.length_prefixed:
+            return split_length_prefixed_records(bytes(self.buf[: self.expected]))
         return split_t1_records(bytes(self.buf), allow_short=self.allow_short, record_size=self.record_size)
 
     def is_complete(self) -> bool:
         """All bytes or all records arrived.
 
         Short records (issue #154) make the stream shorter than count × record size, so
-        the record count is checked as well.
+        the record count is checked as well. Length-prefixed streams announce
+        their exact size.
         """
+        if self.length_prefixed:
+            return len(self.buf) >= self.expected
         return len(self.buf) >= self.expected or len(self.records()) >= self.count
 
     def take(self) -> tuple[list[bytes], RecordParser | None, int]:
@@ -158,6 +172,7 @@ class T1StreamAssembler:
         self.expected = 0
         self.parse_fn = parse_t1_c3385w0_record
         self.record_size = T1_C3352G_RECORD_SIZE
+        self.length_prefixed = False
         return records, parse_fn, count
 
 

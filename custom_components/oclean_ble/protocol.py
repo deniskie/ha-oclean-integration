@@ -236,6 +236,9 @@ _MODEL_MAP: dict[str, DeviceProtocol] = {
     # in issue #110 identifies it as an Oclean X Pro Elite, i.e. the same
     # product as OCLEANY3P, which uses the C3352g TYPE1 stack.
     "OCLEANY3X": TYPE1,  # Oclean X Pro Elite (X) – issue #110
+    # HH 0010, APK handler g/v0 (WiFi model): TYPE1 commands and characteristics,
+    # but length-prefixed session records, see LENGTH_PREFIXED_RECORD_CODES.
+    "OCLEANY3XB": TYPE1,  # issue #233
     # OCLEANX20 – Oclean X Pro 20: confirmed TYPE1 via debug logs (issue #37, 2026-03-09)
     # No CHANGE_INFO_UUID, fbb89 write-only (subscribe fails), 0307 push via fbb90.
     # Same year_byte=0/021f/5100 pattern as OCLEANY3P.
@@ -394,6 +397,22 @@ def hh_device_code(hw_revision: str | None) -> str | None:
 def uses_raw_area_seconds(hw_revision: str | None) -> bool:
     """True if the app rates zone coverage on raw seconds for this device."""
     return hh_device_code(hw_revision) in RAW_AREA_SECONDS_CODES
+
+
+#: WiFi models handled by APK g/v0.java: the *B# header also carries the total data
+#: length (w/b.java:151-215) and every record starts with its own length
+#: (androidx/fragment/app/q.java:566 H).
+LENGTH_PREFIXED_RECORD_CODES: frozenset[str] = frozenset({"000C", "0010", "0012", "0013", "0014"})
+#: Used only while the hardware revision is not known.
+LENGTH_PREFIXED_RECORD_MODELS: frozenset[str] = frozenset({"OCLEANY3XB"})
+
+
+def has_length_prefixed_records(model_id: str | None, hw_revision: str | None) -> bool:
+    """True for devices whose *B# records carry a length prefix (APK g/v0)."""
+    code = hh_device_code(hw_revision)
+    if code is not None:
+        return code in LENGTH_PREFIXED_RECORD_CODES
+    return model_id in LENGTH_PREFIXED_RECORD_MODELS
 
 
 def has_gesture_power(hw_revision: str | None) -> bool:

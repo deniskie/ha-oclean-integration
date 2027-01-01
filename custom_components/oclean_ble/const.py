@@ -319,6 +319,10 @@ AREA_COVERAGE_Y3PD_THRESHOLD = 10
 # an isNewValidBrushTime profile, so the threshold applies to raw zone seconds.
 AREA_COVERAGE_YD0003_THRESHOLD = 8
 
+# WiFi models of handler g/v0 (dentalCast 12, e.g. OCLEANY3XB, issue #233): a2/b.java J
+# rates raw seconds as < 1 / < 5 / else, so a zone is covered from 5 s on.
+AREA_COVERAGE_V0_THRESHOLD = 5
+
 # Oclean One (OCLEANX1, issue #221): 4 quadrants instead of 8 zones (dentalCast 4,
 # a2/b.java:346-377 H). raw * validDuration / sum < 3 → 1, < 20 → 2, else 3; only
 # level 3 is drawn white, the rest red (xg/c.java:279-292). So a quadrant is covered
