@@ -38,6 +38,7 @@ from .const import (
     DATA_LAST_BRUSH_PRESSURE,
     DATA_LAST_BRUSH_PRESSURE_CODE,
     DATA_LAST_BRUSH_PRESSURE_RATIO,
+    DATA_LAST_BRUSH_QUADRANTS,
     DATA_LAST_BRUSH_SCORE,
     DATA_LAST_BRUSH_TIME,
     DATA_LAST_BRUSH_ZONE_LEVELS,
@@ -1105,8 +1106,8 @@ def _one_quadrant_levels(result: dict[str, Any], raw: bytes, duration_s: int | N
     ``raw * timeLong / sum`` with timeLong = validDuration, and draws a quadrant
     white only from 20 s on (``xg/c.java:279-292``); its coverage % counts those
     quadrants (``xg/c.java:194-201``). Both faces of a quadrant get its level, so
-    the 8-zone diagram and the coverage sensor show the app's view. No per-zone
-    areas are reported: the values are quadrant shares, not 8-zone times.
+    the 8-zone diagram and the coverage sensor show the app's view. The scaled
+    seconds are kept per quadrant. No per-zone areas are reported: the values are quadrant shares, not 8-zone times.
     Issue #221: a session with 10/45/15/28 over 119 s gave UL+UR red, 50 %.
     """
     if 0xFF in raw or not duration_s or duration_s <= 0:
@@ -1126,6 +1127,9 @@ def _one_quadrant_levels(result: dict[str, Any], raw: bytes, duration_s: int | N
         levels[f"{quadrant}_in"] = level
     result[DATA_LAST_BRUSH_ZONE_LEVELS] = {zone: levels[zone] for zone in TOOTH_AREA_NAMES}
     result[DATA_LAST_BRUSH_COVERAGE] = covered * 100 // len(ONE_QUADRANTS)
+    result[DATA_LAST_BRUSH_QUADRANTS] = {
+        quadrant: round(value * duration_s / total, 1) for quadrant, value in zip(ONE_QUADRANTS, raw, strict=True)
+    }
     _LOGGER.debug(
         "Oclean One quadrants (UL, LL, UR, LR): raw=%s duration=%d s covered=%d/4",
         list(raw),

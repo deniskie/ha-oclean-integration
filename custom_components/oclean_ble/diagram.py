@@ -177,8 +177,16 @@ def _gum_path(jaw: str) -> str:
     return "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in pts)
 
 
-def render_arch(levels: dict[str, int] | None) -> str:
-    """Render the tooth-arch diagram for the given zone levels."""
+def _quadrant_label(x: float, y: float, seconds: float) -> str:
+    # Rounded down, so a quadrant just below the limit never shows the limit itself.
+    return f'<text x="{x:.1f}" y="{y:.1f}" font-size="16" text-anchor="middle" class="ink">{int(seconds)} s</text>'
+
+
+def render_arch(levels: dict[str, int] | None, quadrants: dict[str, float] | None = None) -> str:
+    """Render the tooth-arch diagram for the given zone levels.
+
+    *quadrants* (Oclean One): seconds per quadrant, written inside the arch.
+    """
     depth = max(tooth_size(k)[1] for k in range(_ARCH_TEETH))
     body = [
         f'<line x1="24" y1="184" x2="{_W - 24}" y2="184" class="grid" stroke-dasharray="3 6"/>',
@@ -201,6 +209,9 @@ def render_arch(levels: dict[str, int] | None) -> str:
                 'stroke-width="1" opacity=".55"/>'
                 "</g>"
             )
+    for quadrant, seconds in (quadrants or {}).items():
+        x = _CX - 38 if quadrant.endswith("left") else _CX + 38
+        body.append(_quadrant_label(x, 130 if quadrant.startswith("upper") else 250, seconds))
     body.append('<text x="24" y="178" font-size="15" class="mute">L</text>')
     body.append(f'<text x="{_W - 24}" y="178" font-size="15" text-anchor="end" class="mute">R</text>')
     return _wrap(body)
@@ -248,10 +259,12 @@ def render_ring(
     levels: dict[str, int] | None,
     seconds: dict[str, float] | None = None,
     duration_s: int | None = None,
+    quadrants: dict[str, float] | None = None,
 ) -> str:
     """Render the zone-ring diagram.
 
     Without *seconds* every brushed zone fills its whole segment (level colour only).
+    *quadrants* (Oclean One): one seconds label per quadrant, and the centre counts quadrants.
     """
     body: list[str] = []
     covered = 0
@@ -294,12 +307,17 @@ def render_ring(
                     f'<text x="{lx:.1f}" y="{ly + 5:.1f}" font-size="14" text-anchor="middle" class="{cls}">'
                     f"{label}</text>"
                 )
+        if quadrants:
+            lx, ly = _polar(_RING_FACES["out"][0] + 36, (a0 + a1) / 2)
+            body.append(_quadrant_label(lx, ly + 5, quadrants.get(quadrant, 0.0)))
+    # Both faces of a One quadrant share its level, so 8 zones count as 4 quadrants.
+    count = f"{covered // 2}/4" if quadrants else f"{covered}/8"
     body.append(
         f'<line x1="{_CX - 150}" y1="{_RING_CY}" x2="{_CX + 150}" y2="{_RING_CY}" class="gap" stroke-width="5"/>'
     )
     body.append(
         f'<text x="{_CX}" y="{_RING_CY - 2}" font-size="30" font-weight="600" text-anchor="middle" class="ink">'
-        f"{covered}/8</text>"
+        f"{count}</text>"
     )
     if duration_s:
         body.append(
@@ -316,8 +334,9 @@ def render_coverage_svg(
     levels: dict[str, int] | None,
     areas: dict[str, int] | None = None,
     duration_s: int | None = None,
+    quadrants: dict[str, float] | None = None,
 ) -> str:
     """Render the coverage diagram in *style* (``arch`` default, ``ring``)."""
     if style == DIAGRAM_STYLE_RING:
-        return render_ring(levels, zone_seconds(areas, duration_s), duration_s)
-    return render_arch(levels)
+        return render_ring(levels, zone_seconds(areas, duration_s), duration_s, quadrants)
+    return render_arch(levels, quadrants)

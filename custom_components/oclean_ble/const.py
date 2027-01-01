@@ -239,6 +239,8 @@ DATA_LAST_BRUSH_AREAS = "last_brush_areas"  # dict: zone_name → pressure (0-25
 DATA_LAST_BRUSH_COVERAGE = "last_brush_coverage"  # int 0-100: percentage of zones adequately cleaned
 # dict: zone_name → ZONE_LEVEL_* (same rule as DATA_LAST_BRUSH_COVERAGE; drives the coverage diagram)
 DATA_LAST_BRUSH_ZONE_LEVELS = "last_brush_zone_levels"
+# dict: ONE_QUADRANTS name → seconds (Oclean One only, scaled to the brushing time like in the app)
+DATA_LAST_BRUSH_QUADRANTS = "last_brush_quadrants"
 ZONE_LEVEL_NONE = 0  # zone not brushed (value 0)
 ZONE_LEVEL_SHORT = 1  # brushed, but below the coverage threshold
 ZONE_LEVEL_COVERED = 2  # counts towards DATA_LAST_BRUSH_COVERAGE

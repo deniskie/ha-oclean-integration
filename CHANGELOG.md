@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### New
+
+- **Oclean One: brushing seconds per quadrant (#221).** The *Coverage* sensor has a new attribute `quadrant_seconds` (`upper_left`, `lower_left`, `upper_right`, `lower_right`), scaled to the brushing time as in the app; a quadrant counts as brushed from 20 s on. Both coverage images show the seconds next to each quadrant, and the ring counts quadrants (x/4) instead of zones (x/8).
+
 ## [v1.10.0] – 2027-01-01
 
 ### New
