@@ -31,6 +31,7 @@ from . import session_history
 from .ble_utils import is_genuine_cancellation
 from .const import (
     AREA_COVERAGE_NORM_THRESHOLD,
+    AREA_COVERAGE_V0_THRESHOLD,
     AREA_COVERAGE_Y3PD_THRESHOLD,
     AREA_COVERAGE_YD0003_THRESHOLD,
     BATTERY_CHAR_UUID,
@@ -116,6 +117,7 @@ from .const import (
 )
 from .models import OcleanDeviceData
 from .parser import (
+    is_undated_record,
     parse_battery,
     parse_device_settings_frame,
     parse_notification,
@@ -130,6 +132,8 @@ from .protocol import (
     format_hw_revision,
     has_device_brush_head,
     has_gesture_power,
+    has_length_prefixed_records,
+    has_unix_records,
     hh_device_code,
     is_known_model,
     is_se_model,
@@ -1644,7 +1648,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         after the statistics import and the store save, and only when:
 
         * the brush reported stored sessions (*B# header count > 0),
-        * every announced record arrived (a timed-out stream is kept), and
+        * every announced record arrived (a timed-out stream is kept) and could
+          be read (records without a brush clock do not count, they can never
+          be imported),
+        * at least one session was read, and
         * the newest received session is imported (``_last_session_ts``).
 
         X Ultra 20 (``INLINE_STORE_CLEAR_MODELS``): the header count is always 0
@@ -1664,7 +1671,10 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 return False
             stored = 1
         elif not stream_complete:
-            self._log.info("clear stored sessions: skipped, the brush sent fewer than %d record(s)", stored)
+            self._log.info("clear stored sessions: skipped, not all of the %d record(s) arrived and were read", stored)
+            return False
+        elif not all_sessions:
+            self._log.info("clear stored sessions: skipped, no session could be read from %d record(s)", stored)
             return False
         newest = max((int(s.get(DATA_LAST_BRUSH_TIME) or 0) for s in all_sessions), default=0)
         if newest > self._last_session_ts:
@@ -1818,9 +1828,16 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
                 log.debug("*B# undated first record: using %s", parse_fn.__name__)
             parse_kwargs = self._record_parse_kwargs(collected)
             log.debug("*B# reassembly complete: parsing %d record(s)", len(records))
-            collected[_STORED_STREAM_COMPLETE] = len(records) >= count
+            model_id = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None)
+            unreadable = 0
             for chunk in records:
-                _accept(parse_fn(chunk, **parse_kwargs))
+                parsed = parse_fn(chunk, **parse_kwargs)
+                if not parsed.get(DATA_LAST_BRUSH_TIME) and not is_undated_record(chunk, has_unix_records(model_id)):
+                    unreadable += 1
+                    log.warning("*B# record could not be read: %s", chunk.hex())
+                _accept(parsed)
+            # Gates 0202: a session this version cannot read must stay on the brush.
+            collected[_STORED_STREAM_COMPLETE] = len(records) >= count and not unreadable
 
         def _start_stream(data: bytes, src: str | None, parsed: dict[str, Any]) -> None:
             """Handle a 0307 *B# header (payload[3:5] = record count, BE)."""
@@ -1828,13 +1845,22 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
             record_count = (payload[3] << 8) | payload[4]
             # Sessions the brush still holds (it only clears them on 0202).
             collected[DATA_STORED_SESSIONS] = record_count
+            model_id = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None)
+            hw = collected.get(DATA_HW_REVISION) or (self.data.hw_revision if self.data else None)
+            if has_length_prefixed_records(model_id, hw):
+                if record_count == 0:
+                    return  # the rest of the packet is stale filler (w/b.java:151-215)
+                stream.start_length_prefixed(payload[5:], record_count, src)
+                log.debug("*B# header: count=%d, expected=%d bytes, length-prefixed", record_count, stream.expected)
+                if stream.is_complete():
+                    _flush_stream()
+                return
             if record_count == 0:
                 # Count 0 comes with the 13-byte last-session record or 0xFF
                 # filler, which parse_notification already handled.
                 _accept(parsed)
                 return
             inline = payload[5:]  # bytes already in this packet (from record byte 0)
-            model_id = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None)
             parse_fn, parser_name = select_t1_parser(model_id, inline)
             stream.start(
                 inline,
@@ -1936,17 +1962,21 @@ class OcleanCoordinator(DataUpdateCoordinator[OcleanDeviceData]):
         model = collected.get(DATA_MODEL_ID) or (self.data.model_id if self.data else None) or ""
         # Devices the app identifies by an "HH" hardware revision (issue #154).
         hw = collected.get(DATA_HW_REVISION) or (self.data.hw_revision if self.data else None)
-        # APK coverage thresholds per profile (a2/b.java:316-342): Y3PD 10, YD0003 8, others 9.
+        length_prefixed = has_length_prefixed_records(model, hw)
+        # APK coverage thresholds per profile (a2/b.java:316-342): Y3PD 10, YD0003 8, others 9;
+        # g/v0 WiFi models 5 (a2/b.java J).
         if model == "OCLEANY3PD":
             threshold = AREA_COVERAGE_Y3PD_THRESHOLD
+        elif length_prefixed:
+            threshold = AREA_COVERAGE_V0_THRESHOLD
         elif hh_device_code(hw) == "0003":
             threshold = AREA_COVERAGE_YD0003_THRESHOLD
         else:
             threshold = AREA_COVERAGE_NORM_THRESHOLD
         return {
             "coverage_norm_threshold": threshold,
-            "raw_area_seconds": uses_raw_area_seconds(hw),
-            "include_gesture_power": has_gesture_power(hw),
+            "raw_area_seconds": length_prefixed or uses_raw_area_seconds(hw),
+            "include_gesture_power": not length_prefixed and has_gesture_power(hw),
         }
 
     async def _run_ble_queries(

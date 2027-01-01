@@ -333,6 +333,56 @@ def split_t1_records(buf: bytes, allow_short: bool = True, record_size: int = T1
     return records
 
 
+#: Length-prefixed record (APK g/v0) without its variable pressureProfile tail.
+_LENGTH_PREFIXED_MIN_SIZE = 32
+
+
+def split_length_prefixed_records(buf: bytes) -> list[bytes]:
+    """Split a g/v0 session stream and rearrange each record into the 42-byte layout.
+
+    Record layout (APK 4.0.8 androidx/fragment/app/q.java:566 ``H``; not yet
+    confirmed from a device log, issue #233):
+
+      bytes 0-1:   record length BE, including these two bytes
+      bytes 2-19:  date, pNum, duration, validDuration, pressureRatio, unused,
+                   time zone - same order as bytes 0-17 of the 42-byte record
+      bytes 20-27: gestureArray (8 zones, seconds)
+      byte  28:    score
+      bytes 29-31: schemeType, busBrushing, crossNumber (not used)
+      bytes 32-:   pressureProfile, variable length (not used)
+
+    Returned records have the layout of :func:`parse_t1_c3385w0_record`; fields
+    the device does not send are 0xFF. Splitting stops at an incomplete record
+    or an impossible length, so fewer records than announced are returned.
+    """
+    records: list[bytes] = []
+    pos = 0
+    while pos + 2 <= len(buf):
+        size = int.from_bytes(buf[pos : pos + 2], "big")
+        if size < _LENGTH_PREFIXED_MIN_SIZE or pos + size > len(buf):
+            break
+        raw = buf[pos : pos + size]
+        record = bytearray(b"\xff" * T1_C3352G_RECORD_SIZE)
+        record[0:18] = raw[2:20]
+        record[23:31] = raw[20:28]
+        record[33] = raw[28]
+        records.append(bytes(record))
+        pos += size
+    return records
+
+
+def is_undated_record(record: bytes, unix_time: bool = False) -> bool:
+    """True for a record the brush stored without a valid clock.
+
+    Such a session can never be imported, in contrast to a record this version
+    fails to read. *unix_time*: 40-byte records of the Oclean SE / One.
+    """
+    if not unix_time:
+        return record[1:3] == bytes(2)
+    timestamp_s = int.from_bytes(record[0:4], "big")
+    return timestamp_s == 0xFFFFFFFF or datetime.datetime.fromtimestamp(timestamp_s, datetime.UTC).year < _SE_MIN_YEAR
+
+
 def _device_datetime(
     year_byte: int,
     month: int,

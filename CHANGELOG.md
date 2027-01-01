@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### New
+
+- **OCLEANY3XB and other WiFi models with hardware `HH 000C`, `0010`, `0012`, `0013` or `0014`: sessions are read (#233).** These brushes send their sessions in a different format: every record carries its own length. Implemented from the app's code (handler g/v0) and not yet confirmed by a device log. A zone counts as brushed from 5 s on, as in the app. No brush-scheme select.
+
+### Fixes
+
+- **Sessions the integration cannot read are no longer deleted from the brush.** With *Delete sessions on the brush after import* turned on (off by default), a brush with an unknown record format had its stored sessions deleted although none was imported. Now nothing is deleted when a dated record could not be read or no session was read at all; unreadable records are logged as a warning.
+
 ## [v1.9.0] – 2026-12-20
 
 ### New
